@@ -35,6 +35,13 @@ namespace SmogonTeamCrawler.Core.Collector
         [GeneratedRegex("/page-(\\d+)\"")]
         private static partial Regex PageLinkRegex();
 
+        /// <summary>The block in place of the threads, the same in the seven empty forums loaded on 2026-12-04.</summary>
+        [GeneratedRegex("<div class=\"structItemContainer-group\">\\s*<div class=\"structItem\">\\s*<div class=\"structItem-cell\">\\s*There are no threads in this forum\\.\\s*</div>\\s*</div>\\s*</div>")]
+        private static partial Regex NoThreadsRegex();
+
+        /// <summary>Whether the page is Smogon's listing of a forum without threads.</summary>
+        public static bool IsNoThreads(string html) => NoThreadsRegex().IsMatch(html);
+
         public static IList<ThreadListItem> Parse(string html)
         {
             var items = new List<ThreadListItem>();
