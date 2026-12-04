@@ -22,6 +22,9 @@ namespace SmogonTeamCrawler.Tests.Fakes
         /// <summary>Page 1 of the Tournaments forum (34), loaded on 2026-11-26.</summary>
         public static string ForumListing => Read("forum-listing-2026-11-26.html");
 
+        /// <summary>The SV NatDex Archive forum (1071), loaded on 2026-12-04: a forum without threads.</summary>
+        public static string EmptyForumListing => Read("forum-listing-empty-2026-12-04.html");
+
         /// <summary>Page 29 of the National Dex Ubers Teambuilding Competition, loaded on 2026-11-26: 21 posts, 20 teams.</summary>
         public static string ThreadPage => Read("thread-page-2026-11-26.html");
 

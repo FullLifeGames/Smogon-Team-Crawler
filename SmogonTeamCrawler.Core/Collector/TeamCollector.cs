@@ -409,6 +409,12 @@ namespace SmogonTeamCrawler.Core.Collector
                 }
 
                 var items = ForumListingParser.Parse(site);
+                if (items.Count == 0 && pages == 1 && ForumListingParser.IsNoThreads(site))
+                {
+                    // Threads known from before are kept, not taken for deleted. One that moved goes once its new forum lists it.
+                    walkedAllPages = false;
+                    break;
+                }
                 if (items.Count == 0)
                 {
                     // A complete walk takes the threads it does not list for deleted: on 2026-11-26, when no listing

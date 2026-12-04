@@ -276,6 +276,32 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
+        public async Task EmptyForum_DoesNotStopTheCrawl_AndIsWalkedInFullOnceItHasThreads()
+        {
+            var teams = await Crawl(afterPublish: () => _http.Html(ForumUrl, SavedPages.EmptyForumListing));
+
+            Assert.That(teams, Is.Empty);
+            Assert.That(Tags(await Crawl()), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
+        }
+
+        [Test]
+        public async Task EmptyForum_KeepsTheKnownThreads()
+        {
+            await Crawl();
+
+            var teams = await Crawl(afterPublish: () => _http.Html(ForumUrl, SavedPages.EmptyForumListing));
+
+            Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
+        }
+
+        [Test]
+        public void EmptyListing_AfterTheFirstPage_StopsTheCrawl()
+        {
+            Assert.ThrowsAsync<UnexpectedPageException>(() =>
+                Crawl(afterPublish: () => _http.Html(ForumUrl + "page-2", SavedPages.EmptyForumListing)));
+        }
+
+        [Test]
         public async Task ListingWithoutAReadableThread_StopsTheCrawl_AndKeepsTheKnownThreads()
         {
             await Crawl();
