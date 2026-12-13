@@ -87,8 +87,9 @@ namespace SmogonTeamCrawler.Core.Util
                 var missing = post == null ? "its end (a line \"\\t</article>\")"
                     : !HasAuthor(post) ? "author (data-author or a name in <h4 class=\"message-name\">)"
                     : !PostIdRegex().IsMatch(post) ? "id=\"js-post-N\""
-                    : !HasDate(post) ? "date (the title of the first time tag after its message-attribution--split header)"
+                    : !HasDate(post) ? "date (the timestamp of the first time tag after its message-attribution--split header)"
                     : !post.Contains("<div class=\"bbWrapper\">", StringComparison.Ordinal) ? "its text (bbWrapper)"
+                    : GetLikes(post) == null ? "readable likes (the names after \"Reactions:\")"
                     : null;
                 if (missing != null)
                 {
@@ -106,13 +107,12 @@ namespace SmogonTeamCrawler.Core.Util
         /// <summary>As TeamCollector reads the author: data-author="Name" until 2026-11-25, since then the message-name line.</summary>
         private static bool HasAuthor(string post) => DataAuthorRegex().IsMatch(post) || GetMessageName(post) is { Length: > 0 };
 
-        /// <summary>As TeamCollector reads the date: the title of the first time tag on the lines after the header.</summary>
+        /// <summary>As TeamCollector reads the date: the timestamp of the first time tag on the lines after the header.</summary>
         private static bool HasDate(string post)
         {
             var header = post.IndexOf("<header class=\"message-attribution message-attribution--split\">", StringComparison.Ordinal);
             var afterHeader = header < 0 ? -1 : post.IndexOf('\n', header);
-            return afterHeader >= 0 && GetTimeTitle(post[afterHeader..]) is { } title
-                && DateTime.TryParseExact(title.Replace("at ", ""), PostDateFormat, English, DateTimeStyles.None, out _);
+            return afterHeader >= 0 && GetFirstTimestamp(post[afterHeader..]) != null;
         }
 
         [GeneratedRegex("<h4 class=\"message-name\">(.*?)</h4>")]
@@ -131,23 +131,44 @@ namespace SmogonTeamCrawler.Core.Util
             return name.Success ? TagRegex().Replace(name.Groups[1].Value, string.Empty).Trim() : null;
         }
 
-        [GeneratedRegex("<time\\s[^>]*?\\btitle=\"([^\"]+)\"")]
-        private static partial Regex TimeTitleRegex();
+        // The names follow on the same line since 2026-12-13, before that on the next one.
+        [GeneratedRegex("<span class=\"u-srOnly\">Reactions:</span>\\s*(.+)")]
+        private static partial Regex ReactionsRegex();
 
-        /// <summary>The title of the first time tag in <paramref name="text"/>; null if it has none.</summary>
-        public static string? GetTimeTitle(string text)
+        [GeneratedRegex("</bdi> and ([\\d,]+) other(?:s| person)</a>")]
+        private static partial Regex OtherReactionsRegex();
+
+        /// <summary>
+        /// The number of reactions to a post: the names in its reactions bar, and the others it only counts ("and 2 others").
+        /// 0 for a post without reactions, null if it has some that cannot be read.
+        /// </summary>
+        public static int? GetLikes(string post)
         {
-            var time = TimeTitleRegex().Match(text);
-            return time.Success ? time.Groups[1].Value : null;
+            var reactions = ReactionsRegex().Match(post);
+            if (!reactions.Success)
+            {
+                return post.Contains("reactionsBar-link", StringComparison.Ordinal) ? null : 0;
+            }
+            var names = reactions.Groups[1].Value;
+            var likes = names.Split("</bdi>").Length - 1;
+            if (OtherReactionsRegex().Match(names) is { Success: true } others)
+            {
+                likes += int.Parse(others.Groups[1].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+            }
+            return likes > 0 ? likes : null;
         }
 
-        // "Nov 5, 2026 at 3:35 PM" without "at ", the display date of the time tag in a post's header, the same before and since 2026-11-26
-        private const string PostDateFormat = "MMM d, yyyy h:mm tt";
+        // Smogon shows guests US Eastern time.
+        private static readonly TimeZoneInfo DisplayTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
 
-        private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
-
-        /// <summary>A post's date from the title of the time tag in its header (<see cref="GetTimeTitle"/>).</summary>
-        public static DateTime ParsePostDate(string title) => DateTime.ParseExact(title.Replace("at ", ""), PostDateFormat, English);
+        /// <summary>
+        /// A Unix time as Smogon displays it, to the minute, which is how post dates are stored. Until 2026-12-12 they were read
+        /// from the time tag's title ("Nov 5, 2026 at 3:35 PM"). Since 2026-12-13 the title has only the half that the text does
+        /// not show: "3:35 PM (37 days, ... ago)" next to "Nov 5, 2026", and for a week "Dec 7, 2026 (6 days, ... ago)" next to
+        /// "Monday at 3:34 AM".
+        /// </summary>
+        public static DateTime ToDisplayTime(long timestamp) =>
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(timestamp - timestamp % 60), DisplayTimeZone).DateTime;
 
         [GeneratedRegex("<article class=\"message [^\"]*\\bjs-post\\b")]
         private static partial Regex PostStartRegex();
@@ -183,6 +204,13 @@ namespace SmogonTeamCrawler.Core.Util
             var timestamp = TimestampRegex().Match(timeTag);
             return timestamp.Success ? long.Parse(timestamp.Groups[1].Value) : null;
         }
+
+        // With the <dynamic-time> inside it, which holds the timestamp since 2026-11-26
+        [GeneratedRegex("<time\\s[^>]*>(?:\\s*<dynamic-time\\s[^>]*>)?")]
+        private static partial Regex TimeTagRegex();
+
+        /// <summary>The Unix time of the first time tag in <paramref name="text"/>; null if there is no tag, or it has none.</summary>
+        public static long? GetFirstTimestamp(string text) => GetTimestamp(TimeTagRegex().Match(text).Value);
 
         [GeneratedRegex("\\.(\\d+)/?$")]
         private static partial Regex NodeIdRegex();

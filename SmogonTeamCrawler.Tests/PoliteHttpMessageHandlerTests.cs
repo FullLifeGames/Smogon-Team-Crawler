@@ -131,15 +131,16 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(inner.Calls, Has.Count.EqualTo(1));
         }
 
-        [Test]
-        public async Task NotFound_IsNotRetried()
+        [TestCase(HttpStatusCode.NotFound)]
+        [TestCase(HttpStatusCode.SeeOther)] // redirected more often than PlaywrightHttpOptions.MaxRedirects
+        public async Task NotFoundOrRedirect_IsNotRetried(HttpStatusCode status)
         {
-            var inner = new ScriptedHandler().Then(HttpStatusCode.NotFound);
+            var inner = new ScriptedHandler().Then(status);
             var (client, _) = Create(inner, FastOptions);
 
             var response = await client.GetAsync("https://www.smogon.com/forums/threads/gone.1/");
 
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(response.StatusCode, Is.EqualTo(status));
             Assert.That(inner.Calls, Has.Count.EqualTo(1));
         }
 

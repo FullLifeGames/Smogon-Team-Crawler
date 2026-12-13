@@ -149,6 +149,14 @@ namespace SmogonTeamCrawler.Tests
                     response.RedirectLocation = "/page";
                     body = "";
                     break;
+                case var _ when path.StartsWith("/redirects/"):
+                    // "/redirects/3" leads to the page after three redirects; a negative number never does.
+                    System.Threading.Thread.Sleep(100);
+                    var left = int.Parse(path["/redirects/".Length..]) - 1;
+                    response.StatusCode = 303;
+                    response.RedirectLocation = left == 0 ? "/page" : "/redirects/" + left;
+                    body = "";
+                    break;
                 case "/cached":
                     response.AddHeader("ETag", "\"v1\"");
                     response.AddHeader("Cache-Control", "no-cache");
@@ -269,6 +277,30 @@ namespace SmogonTeamCrawler.Tests
         {
             Assert.That(await _client.GetStringAsync(_baseUrl + "redirect"), Is.EqualTo(ForumPage));
             Assert.That(_requests, Is.EqualTo(new[] { "/redirect", "/page" }));
+        }
+
+        [Test]
+        public async Task Redirects_AreFollowedUpToTheLimit()
+        {
+            Assert.That(await _client.GetStringAsync(_baseUrl + "redirects/5"), Is.EqualTo(ForumPage));
+            Assert.That(_requests, Has.Count.EqualTo(6));
+        }
+
+        [Test]
+        public void RedirectsWithoutEnd_EndAfterAFew_AndAreNotRetried()
+        {
+            // As Smogon's search since 2026-12-13: each redirect starts a new search
+            var polite = new PoliteHttpMessageHandler(new PoliteHttpOptions { MinDelay = TimeSpan.Zero }, _browser);
+            var client = new HttpClient(polite, disposeHandler: false);
+
+            var error = Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync(_baseUrl + "redirects/-1"));
+
+            Assert.That(error!.StatusCode, Is.EqualTo(HttpStatusCode.SeeOther));
+            Assert.That(error.Message, Does.Contain("redirected more than 5 times"));
+            Assert.That(polite.Statistics.Total, Is.EqualTo(1));
+            // The browser may have sent the next one or two before the tab was closed.
+            System.Threading.Thread.Sleep(1000);
+            Assert.That(_requests.Count, Is.InRange(6, 8));
         }
 
         [Test]

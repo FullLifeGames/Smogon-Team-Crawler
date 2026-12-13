@@ -2,6 +2,7 @@
 using NUnit.Framework;
 using SmogonTeamCrawler.Core.Util;
 using SmogonTeamCrawler.Tests.Fakes;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace SmogonTeamCrawler.Tests
@@ -31,7 +32,7 @@ namespace SmogonTeamCrawler.Tests
         [TestCase("<h4 class=\"message-name\">")]
         [TestCase("Tester")] // the name in it
         [TestCase("id=\"js-post-")]
-        [TestCase(" title=\"")]
+        [TestCase(" timestamp=\"")]
         [TestCase("<div class=\"bbWrapper\">")]
         [TestCase("\n\t</article>")]
         public void EnsureThreadPage_WantsWhatTheParserReadsFromEveryPost(string marker)
@@ -74,6 +75,55 @@ namespace SmogonTeamCrawler.Tests
 
             Assert.That(() => SmogonPages.EnsureThreadPage(html, url),
                 Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 21 has no author"));
+        }
+
+        [TestCase(1793904534, "2026-11-05 13:48")] // "Nov 5, 2026 at 1:48 PM" until 2026-12-12
+        [TestCase(1777217381, "2026-04-26 11:29")] // summer time
+        [TestCase(1796632446, "2026-12-07 03:34")] // "Monday at 3:34 AM", title "Dec 7, 2026 (6 days, 4 hours, 11 minutes ago)"
+        public void ToDisplayTime(long timestamp, string expected)
+        {
+            Assert.That(SmogonPages.ToDisplayTime(timestamp).ToString("yyyy-MM-dd HH:mm"), Is.EqualTo(expected));
+        }
+
+        private const string Reactions = "<span class=\"u-srOnly\">Reactions:</span>";
+        private const string ReactionsLink = "<overlay-click cache=\"false\"><a class=\"reactionsBar-link\" href=\"/forums/posts/1/reactions\" rel=\"nofollow\">";
+
+        [TestCase("<div class=\"reactionsBar js-reactionsList \">\n</div>", 0)]
+        [TestCase(Reactions + "\r\n" + ReactionsLink + "<bdi>A</bdi></a></overlay-click>", 1)] // the names on the next line until 2026-12-12
+        [TestCase(Reactions + ReactionsLink + "<bdi>A</bdi> and <bdi>B</bdi></a></overlay-click>", 2)]
+        [TestCase(Reactions + ReactionsLink + "<bdi>A</bdi>, <bdi>B</bdi>, <bdi>C</bdi> and 1 other person</a></overlay-click>", 4)]
+        [TestCase(Reactions + ReactionsLink + "<bdi>A</bdi>, <bdi>B</bdi>, <bdi>C</bdi> and 1,188 others</a></overlay-click>", 1191)]
+        [TestCase(Reactions + ReactionsLink + "<b>A</b></a></overlay-click>", null)]
+        [TestCase(ReactionsLink + "<bdi>A</bdi></a></overlay-click>", null)]
+        public void GetLikes(string post, int? expected)
+        {
+            Assert.That(SmogonPages.GetLikes(post), Is.EqualTo(expected));
+        }
+
+        [TestCase("2026-11-26")]
+        [TestCase("2026-12-13")]
+        public void GetLikes_IsTheNumberSmogonCounts(string loaded)
+        {
+            var posts = (loaded == "2026-11-26" ? SavedPages.ThreadPage : SavedPages.ThreadPage2026_12_13).Split("<article class=\"message js-post")[1..];
+
+            Assert.That(posts.Select(SmogonPages.GetLikes),
+                Is.EqualTo(posts.Select(post => (int?)int.Parse(Regex.Match(post, "itemprop=\"userInteractionCount\" content=\"(\\d+)\"").Groups[1].Value))));
+            Assert.That(posts.Sum(SmogonPages.GetLikes), Is.EqualTo(loaded == "2026-11-26" ? 41 : 50));
+        }
+
+        [TestCase("author", "<h4 class=\"message-name\">.*?</h4>")]
+        [TestCase("date", "<dynamic-time timestamp=\"\\d+\"")]
+        [TestCase("readable likes", "</bdi>")]
+        public void EnsureThreadPage_PassesThePageOf2026_12_13_ButNotAPostThatCannotBeReadInFull(string missing, string marker)
+        {
+            var url = SavedPages.ThreadPageUrl + "page-29";
+            SmogonPages.EnsureThreadPage(SavedPages.ThreadPage2026_12_13, url);
+
+            var post2 = SavedPages.ThreadPage2026_12_13.IndexOf("id=\"js-post-11186256\"");
+            var html = new Regex(marker).Replace(SavedPages.ThreadPage2026_12_13, "", 1, post2);
+
+            Assert.That(() => SmogonPages.EnsureThreadPage(html, url),
+                Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 24 has no " + missing));
         }
 
         [Test]

@@ -31,6 +31,12 @@ namespace SmogonTeamCrawler.Core.Data
         /// <summary>True once the whole listing was walked; afterwards only the changed part is read.</summary>
         public bool Complete { get; set; }
         public DateTime LastCrawl { get; set; }
+        /// <summary>
+        /// When the last run that searched the forum started; the next search starts from there. Runs that walk the listing
+        /// leave it, so a search that works again makes up for the posts those walks could not see. Not set in states of
+        /// versions before 3.2 until their next run: then <see cref="LastCrawl"/> counts.
+        /// </summary>
+        public DateTime SearchedUntil { get; set; }
         public Dictionary<long, ForumThreadEntry> Threads { get; set; } = [];
         /// <summary>Threads that could not be read; they are tried again in the next run even if the listing walk stops before them.</summary>
         public Dictionary<long, ThreadListItem> RetryThreads { get; set; } = [];
