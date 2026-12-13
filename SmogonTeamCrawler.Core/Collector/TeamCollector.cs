@@ -92,6 +92,7 @@ namespace SmogonTeamCrawler.Core.Collector
         {
             var forum = _store.GetForum(url) ?? new ForumCrawlState();
             var crawlStarted = DateTime.UtcNow;
+            var searchedUntil = SearchedUntil(forum);
 
             string? summary = null;
             switch (GetDiscovery(tier, forum))
@@ -104,16 +105,19 @@ namespace SmogonTeamCrawler.Core.Collector
                     {
                         // Posts are covered up to the search, not up to now.
                         crawlStarted = all.StartedAt;
+                        searchedUntil = all.StartedAt;
                         summary = await CollectBySearchAsync(forum, url, newNodeId, all.Result.Hits, firstRun: true).ConfigureAwait(false);
                         // A later listing walk stops at the threads without posts since.
                         forum.Watermark = new DateTimeOffset(all.StartedAt).ToUnixTimeSeconds();
                     }
                     break;
                 case Discovery.LaterSearch when forum.LastCrawl != default && NodeId(forum, url) is long nodeId:
-                    var since = SearchStart(forum.LastCrawl);
+                    var since = SearchStart(searchedUntil);
                     var recent = sinceLastRuns != null && sinceLastRuns.NodeIds.Contains(nodeId)
                         ? sinceLastRuns
                         : await SearchForumsAsync([nodeId], since).ConfigureAwait(false);
+                    // Also for a forum it does not cover, which would be walked for that day in every later run
+                    searchedUntil = recent?.StartedAt ?? searchedUntil;
                     if (recent != null && recent.Covers(nodeId, since))
                     {
                         crawlStarted = recent.StartedAt;
@@ -162,6 +166,7 @@ namespace SmogonTeamCrawler.Core.Collector
 
             forum.Complete = true;
             forum.LastCrawl = crawlStarted;
+            forum.SearchedUntil = searchedUntil;
             _store.SetForum(url, forum);
 
             Console.WriteLine($"{tier}: {summary}, {forum.Threads.Count} thread(s) known, {teamCount} team(s)");
@@ -202,10 +207,12 @@ namespace SmogonTeamCrawler.Core.Collector
             return forum.NodeId != 0 ? forum.NodeId : null;
         }
 
+        private static DateTime SearchedUntil(ForumCrawlState forum) => forum.SearchedUntil != default ? forum.SearchedUntil : forum.LastCrawl;
+
         /// <summary>
         /// The search for posts since a run starts the day before it, for a margin: hits on pages read since cost no request.
         /// </summary>
-        private static DateTime SearchStart(DateTime lastCrawl) => lastCrawl.Date.AddDays(-1);
+        private static DateTime SearchStart(DateTime searchedUntil) => searchedUntil.Date.AddDays(-1);
 
         /// <summary>A search of forums, with the time it started: the forums are covered up to then.</summary>
         private sealed record ForumSearch(IReadOnlyCollection<long> NodeIds, DateTime? Since, DateTime StartedAt, SearchResult Result)
@@ -233,25 +240,25 @@ namespace SmogonTeamCrawler.Core.Collector
         }
 
         /// <summary>
-        /// One search for the posts since the last run of all forums crawled before, from the oldest last run on.
+        /// One search for the posts since the last search of all forums crawled before, from the oldest last search on.
         /// Null if there are none (or no search).
         /// </summary>
         private async Task<ForumSearch?> SearchSinceLastRunsAsync(IDictionary<string, string> tierToLinks)
         {
-            var forums = new List<(long NodeId, DateTime LastCrawl)>();
+            var forums = new List<(long NodeId, DateTime SearchedUntil)>();
             foreach (var (tier, url) in tierToLinks)
             {
                 var forum = _store.GetForum(url);
                 if (forum != null && forum.LastCrawl != default && GetDiscovery(tier, forum) == Discovery.LaterSearch && NodeId(forum, url) is long nodeId)
                 {
-                    forums.Add((nodeId, forum.LastCrawl));
+                    forums.Add((nodeId, SearchedUntil(forum)));
                 }
             }
             if (forums.Count == 0)
             {
                 return null;
             }
-            return await SearchForumsAsync(forums.Select(f => f.NodeId).Distinct().ToList(), SearchStart(forums.Min(f => f.LastCrawl))).ConfigureAwait(false);
+            return await SearchForumsAsync(forums.Select(f => f.NodeId).Distinct().ToList(), SearchStart(forums.Min(f => f.SearchedUntil))).ConfigureAwait(false);
         }
 
         /// <summary>

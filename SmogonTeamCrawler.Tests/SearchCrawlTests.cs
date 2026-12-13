@@ -90,6 +90,7 @@ namespace SmogonTeamCrawler.Tests
             var forumKey = "stc:v3:forum:" + forumUrl;
             var forum = JsonConvert.DeserializeObject<ForumCrawlState>(_cache.GetString(forumKey)!)!;
             forum.LastCrawl -= by;
+            forum.SearchedUntil -= by;
             forum.Watermark -= (long)by.TotalSeconds;
             _cache.SetString(forumKey, JsonConvert.SerializeObject(forum));
             foreach (var threadId in forum.Threads.Keys)
@@ -312,6 +313,28 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
+        public async Task SearchThatWorksAgain_FindsThePostsTheWalksDidNotSee()
+        {
+            await FirstRun(TimeSpan.FromDays(6));
+            _b.AddPage(new FakePost(23, _recent, "B3", "https://pokepast.es/b3"));
+            _search.FailWith = HttpStatusCode.ServiceUnavailable;
+            await Crawl();
+            // Four days old and listed only now: below the threads a walk reads
+            var e = _forum.AddThread(5).AddPage(new FakePost(51, DateTime.UtcNow.AddDays(-4), "E1", "https://pokepast.es/e1"));
+            Assert.That(Tags(await Crawl()), Is.EqualTo(new[] { "A1", "B1", "B2", "B3" }));
+
+            _search.FailWith = null;
+            var teams = await Crawl();
+
+            // The pages the walks read are not read again.
+            Assert.That(OtherRequests(), Is.EqualTo(new[] { e.Url, "https://pokepast.es/e1" }));
+            Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "B3", "E1" }));
+            var since = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-1)).ToUnixTimeSeconds();
+            await Crawl();
+            Assert.That(SearchRequests(), Has.All.Contain("&c[newer_than]=" + since), "from the last search on");
+        }
+
+        [Test]
         public async Task MoreHitsThanASearchShows_AreFoundByASearchForTheDaysBefore()
         {
             await FirstRun(TimeSpan.FromDays(4));
@@ -337,8 +360,8 @@ namespace SmogonTeamCrawler.Tests
         [Test]
         public async Task OneDayWithMoreHitsThanASearchShows_WalksTheListing()
         {
-            await FirstRun(TimeSpan.FromDays(3));
-            var day = DateTime.UtcNow.Date.AddDays(-1).AddHours(12);
+            await FirstRun(TimeSpan.FromDays(4));
+            var day = DateTime.UtcNow.Date.AddDays(-2).AddHours(12);
             var thread = _forum.AddThread(6);
             for (var i = 0; i < 21; i++)
             {
@@ -351,6 +374,8 @@ namespace SmogonTeamCrawler.Tests
 
             Assert.That(_http.Requests, Does.Contain(ForumUrl));
             Assert.That(Tags(teams).Count(tag => tag.StartsWith('S')), Is.EqualTo(21));
+            await Crawl();
+            Assert.That(_http.Requests, Does.Not.Contain(ForumUrl), "the next search starts after that day");
         }
 
         [Test]
