@@ -201,7 +201,7 @@ namespace SmogonTeamCrawler.Tests
             {
                 CollectedTeams = [new Team(SmogonHtml.TeamText("legacyB", ""), 0, Old, _b.Url + "page-1#post-21", "Old", "")],
                 NumberOfPages = 2,
-                LastPost = _b.LatestPost,
+                LastPost = SmogonHtml.DisplayTime(_b.LatestPost),
             };
             _cache.SetString(_b.Url, JsonConvert.SerializeObject(legacy));
 
@@ -380,10 +380,12 @@ namespace SmogonTeamCrawler.Tests
         public async Task RecentTeam_IsReadAgainOnceTwiceAsOld()
         {
             await FirstRun();
-            _b.AddPage(new FakePost(23, _recent, "B3", "https://pokepast.es/b3"));
+            // Post dates are stored as Smogon displays them, up to five hours behind UTC.
+            var posted = DateTime.UtcNow.AddHours(-12);
+            _b.AddPage(new FakePost(23, posted, "B3", "https://pokepast.es/b3"));
             await Crawl();
-            // Read 10 minutes after the post, an hour after it the likes are due
-            UpdateThread(2, thread => thread.Pages[3].FetchedAt = _recent.AddMinutes(10));
+            // Read 10 minutes after the post, 12 hours after it the likes are due
+            UpdateThread(2, thread => thread.Pages[3].FetchedAt = posted.AddMinutes(10));
 
             await Crawl();
             Assert.That(OtherRequests(), Is.EqualTo(new[] { _b.Url + "page-3" }));

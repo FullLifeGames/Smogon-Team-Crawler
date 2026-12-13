@@ -219,10 +219,6 @@ namespace SmogonTeamCrawler.Core.Collector
         [GeneratedRegex("<li>Post #([\\d,.]+)</li>")]
         private static partial Regex PositionRegex();
 
-        // With the <dynamic-time> inside it, which holds the timestamp since 2026-11-26
-        [GeneratedRegex("<time\\s[^>]*>(?:\\s*<dynamic-time\\s[^>]*>)?")]
-        private static partial Regex TimeRegex();
-
         // Forums without node ID in their URL (".../forums/gen1/") too
         [GeneratedRegex("Forum: <a href=\"(/forums/forums/[^\"]+/)\"")]
         private static partial Regex ForumRegex();
@@ -260,7 +256,7 @@ namespace SmogonTeamCrawler.Core.Collector
         private static SearchHit? ParseItem(string block)
         {
             var title = TitleRegex().Match(block);
-            var timestamp = SmogonPages.GetTimestamp(TimeRegex().Match(block).Value);
+            var timestamp = SmogonPages.GetFirstTimestamp(block);
             var forum = ForumRegex().Match(block);
             if (!title.Success || timestamp == null || !forum.Success)
             {

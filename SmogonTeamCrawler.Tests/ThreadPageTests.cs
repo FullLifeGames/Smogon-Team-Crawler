@@ -46,6 +46,21 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(page.Teams.Single(team => team.URL.EndsWith("#post-11190622")).TeamString.TrimStart(), Does.StartWith("Monecaf7796eaa548e8x1 @"));
         }
 
+        [Test]
+        public async Task Page_Of2026_12_13_GivesTheTeamsAsBefore_WithTheLikesOfThatDay()
+        {
+            var before = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage, "", DateTime.UtcNow);
+
+            var page = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage2026_12_13, "", DateTime.UtcNow);
+
+            Assert.That(page.Teams.Take(20).Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString)),
+                Is.EqualTo(before.Teams.Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString))));
+            Assert.That(page.Teams.Single(team => team.URL.EndsWith("#post-11202459")).Likes, Is.EqualTo(1), "0 on 2026-11-26");
+            // The four teams of a post written since
+            Assert.That(page.Teams.Skip(20).Select(team => (team.URL, team.PostedBy, team.Likes, team.PostDate)),
+                Is.EqualTo(Enumerable.Repeat((SavedPages.ThreadPageUrl + "page-29#post-11208203", "Sami", 2, new DateTime(2026, 12, 3, 5, 39, 0)), 4)));
+        }
+
         [TestCase("author")]
         [TestCase("date")]
         public void Page_Of2026_11_26_WithoutTheAuthorOrDateOfAPostWithTeams_FailsThePageCheck_AndStopsTheParser(string unreadable)
@@ -53,7 +68,7 @@ namespace SmogonTeamCrawler.Tests
             // Post 1 (post-11186177) has six teams.
             var page = unreadable == "author"
                 ? new Regex("<h4 class=\"message-name\">.*?</h4>").Replace(SavedPages.ThreadPage, "", 1)
-                : new Regex(" title=\"Nov 5, 2026 at 1:48 PM\"").Replace(SavedPages.ThreadPage, "", 1);
+                : new Regex(" timestamp=\"1793904534\"").Replace(SavedPages.ThreadPage, "", 1);
             Assert.That(page, Is.Not.EqualTo(SavedPages.ThreadPage));
 
             Assert.That(() => SmogonPages.EnsureThreadPage(page, SavedPages.ThreadPageUrl + "page-29"),

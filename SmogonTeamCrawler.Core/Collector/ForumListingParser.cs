@@ -1,6 +1,7 @@
 using SmogonTeamCrawler.Core.Data;
 using SmogonTeamCrawler.Core.Util;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 
@@ -23,11 +24,8 @@ namespace SmogonTeamCrawler.Core.Collector
         private static partial Regex PrefixRegex();
 
         // With the <dynamic-time> inside it, which holds the timestamp since 2026-11-26
-        [GeneratedRegex("<time\\s+class=\"structItem-latestDate[^\"]*\"([^>]*)>(?:\\s*<dynamic-time\\s[^>]*>)?")]
+        [GeneratedRegex("<time\\s+class=\"structItem-latestDate[^\"]*\"[^>]*>(?:\\s*<dynamic-time\\s[^>]*>)?")]
         private static partial Regex LatestDateRegex();
-
-        [GeneratedRegex("title=\"([^\"]*)\"")]
-        private static partial Regex TitleAttributeRegex();
 
         [GeneratedRegex("<span class=\"structItem-pageJump\">(.*?)</span>", RegexOptions.Singleline)]
         private static partial Regex PageJumpRegex();
@@ -99,8 +97,6 @@ namespace SmogonTeamCrawler.Core.Collector
                 }
             }
 
-            var displayDate = TitleAttributeRegex().Match(latest.Groups[1].Value);
-
             return new ThreadListItem
             {
                 ThreadId = long.Parse(preview.Groups[2].Value),
@@ -108,7 +104,7 @@ namespace SmogonTeamCrawler.Core.Collector
                 Prefix = prefix,
                 Sticky = block.Contains("structItem-status--sticky"),
                 LatestPostTimestamp = timestamp.Value,
-                LatestPostDisplayDate = displayDate.Success ? WebUtility.HtmlDecode(displayDate.Groups[1].Value) : "",
+                LatestPostDisplayDate = SmogonPages.ToDisplayTime(timestamp.Value).ToString("MMM d, yyyy 'at' h:mm tt", CultureInfo.GetCultureInfo("en-US")),
                 LastPage = lastPage,
             };
         }

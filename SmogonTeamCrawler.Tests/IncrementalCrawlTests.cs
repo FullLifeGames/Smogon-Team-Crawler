@@ -109,7 +109,7 @@ namespace SmogonTeamCrawler.Tests
             var b2 = teams.Single(t => t.TeamString.StartsWith("MonB2"));
             Assert.That(b2.URL, Is.EqualTo(_b.Url + "page-2#post-22"));
             Assert.That(b2.PostedBy, Is.EqualTo("Tester"));
-            Assert.That(b2.PostDate, Is.EqualTo(Old.AddHours(4)));
+            Assert.That(b2.PostDate, Is.EqualTo(SmogonHtml.DisplayTime(Old.AddHours(4))));
         }
 
         [Test]
@@ -141,7 +141,7 @@ namespace SmogonTeamCrawler.Tests
             var b2 = teams.Single(t => t.TeamString.StartsWith("MonB2"));
             Assert.That(b2.URL, Is.EqualTo(_b.Url + "page-2#post-22"));
             Assert.That(b2.PostedBy, Is.EqualTo("Tester"));
-            Assert.That(b2.PostDate, Is.EqualTo(Old.AddHours(4)));
+            Assert.That(b2.PostDate, Is.EqualTo(SmogonHtml.DisplayTime(Old.AddHours(4))));
         }
 
         [Test]
@@ -248,7 +248,7 @@ namespace SmogonTeamCrawler.Tests
             var page = SmogonHtml.ThreadPage(_b, 2);
             page = unreadable == "author"
                 ? Regex.Replace(page, "\t\t\t<h4 class=\"message-name\">.*</h4>\n", "")
-                : page.Replace($" title=\"{SmogonHtml.DisplayDate(b2.Date)}\"", "");
+                : page.Replace($" timestamp=\"{SmogonHtml.Timestamp(b2.Date)}\"", "");
             Assert.That(page, Is.Not.EqualTo(SmogonHtml.ThreadPage(_b, 2)));
 
             // The page check skips the thread before the parser would stop at the post (ThreadPageTests).
@@ -256,7 +256,7 @@ namespace SmogonTeamCrawler.Tests
 
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
             var stored = JsonConvert.DeserializeObject<ThreadCrawlState>(_cache.GetString("stc:v3:thread:2")!)!;
-            Assert.That(stored.Pages[2].Teams.Select(team => (team.PostedBy, team.PostDate)), Is.EqualTo(new[] { ("Tester", Old.AddHours(4)) }));
+            Assert.That(stored.Pages[2].Teams.Select(team => (team.PostedBy, team.PostDate)), Is.EqualTo(new[] { ("Tester", SmogonHtml.DisplayTime(Old.AddHours(4))) }));
             teams = await Crawl();
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "B3", "C1" }));
         }
@@ -557,7 +557,7 @@ namespace SmogonTeamCrawler.Tests
         [Test]
         public async Task LegacyEntry_ThatIsStillCurrent_IsTakenOverWithoutRequests()
         {
-            StoreLegacy(_c, numberOfPages: 1, lastPost: _c.LatestPost, ("legacyC", 1));
+            StoreLegacy(_c, numberOfPages: 1, lastPost: SmogonHtml.DisplayTime(_c.LatestPost), ("legacyC", 1));
 
             var teams = await Crawl();
 
@@ -572,7 +572,7 @@ namespace SmogonTeamCrawler.Tests
         public async Task LegacyEntry_ThatIsOutdated_IsReadFromItsLastKnownPage()
         {
             _b.AddPage(new FakePost(23, Old.AddDays(10), "B3"));
-            StoreLegacy(_b, numberOfPages: 2, lastPost: Old.AddHours(4), ("legacyB1", 1), ("legacyB2", 2));
+            StoreLegacy(_b, numberOfPages: 2, lastPost: SmogonHtml.DisplayTime(Old.AddHours(4)), ("legacyB1", 1), ("legacyB2", 2));
 
             var teams = await Crawl();
 
@@ -589,7 +589,7 @@ namespace SmogonTeamCrawler.Tests
 
             var typed = teams.Single(t => t.URL == _d.Url + "page-1#post-41");
             Assert.That(typed.TeamString, Is.EqualTo(PostTextTeamsTests.TypedTeamExport.ReplaceLineEndings("\n")));
-            Assert.That(typed.PostDate, Is.EqualTo(Old.AddHours(2)));
+            Assert.That(typed.PostDate, Is.EqualTo(SmogonHtml.DisplayTime(Old.AddHours(2))));
             Assert.That(Tags(teams.Where(t => t != typed)), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
         }
 

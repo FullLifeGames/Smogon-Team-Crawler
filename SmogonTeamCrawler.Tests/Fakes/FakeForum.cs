@@ -276,13 +276,29 @@ namespace SmogonTeamCrawler.Tests.Fakes
 
         public static long Timestamp(DateTime date) => new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc)).ToUnixTimeSeconds();
 
-        /// <summary>A date as Smogon renders it since 2026-11-26: the timestamp is on the &lt;dynamic-time&gt; inside.</summary>
-        public static string Time(string cssClass, DateTime date) =>
-            $"<time  class=\"{cssClass}u-dt\" dir=\"auto\" datetime=\"{date:yyyy-MM-ddTHH:mm:ss}Z\" title=\"{DisplayDate(date)}\"><dynamic-time timestamp=\"{Timestamp(date)}\" date=\"{date.ToString("MMM d, yyyy", English)}\" time=\"{date.ToString("h:mm tt", English)}\">{DisplayDate(date)}</dynamic-time></time>";
+        /// <summary>The time Smogon displays for a date in UTC: US Eastern.</summary>
+        public static DateTime DisplayTime(DateTime date) =>
+            TimeZoneInfo.ConvertTimeBySystemTimeZoneId(new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc)), "America/New_York").DateTime;
 
-        /// <summary>A date as Smogon rendered it until 2026-11-25.</summary>
-        public static string TimeUntil2026_11_25(string cssClass, DateTime date) =>
-            $"<time  class=\"{cssClass}u-dt\" dir=\"auto\" datetime=\"{date:yyyy-MM-ddTHH:mm:ss}Z\" data-timestamp=\"{Timestamp(date)}\" data-date=\"{date.ToString("MMM d, yyyy", English)}\" data-time=\"{date.ToString("h:mm tt", English)}\" data-short=\"1d\" title=\"{DisplayDate(date)}\">{DisplayDate(date)}</time>";
+        /// <summary>
+        /// A date (UTC) as Smogon renders it since 2026-12-13: the text has the date and the title the time, or for a week the
+        /// other way round, and the timestamp is on the &lt;dynamic-time&gt; inside.
+        /// </summary>
+        public static string Time(string cssClass, DateTime date)
+        {
+            var shown = DisplayTime(date);
+            var (day, time) = (shown.ToString("MMM d, yyyy", English), shown.ToString("h:mm tt", English));
+            var age = (DateTime.UtcNow - date).Days;
+            var (title, text) = age < 7 ? (day, shown.ToString("dddd", English) + " at " + time) : (time, day);
+            return $"<time  class=\"{cssClass}u-dt\" dir=\"auto\" datetime=\"{date:yyyy-MM-ddTHH:mm:ss}Z\" title=\"{title} ({age} days ago)\"><dynamic-time timestamp=\"{Timestamp(date)}\">{text}</dynamic-time></time>";
+        }
+
+        /// <summary>A date (UTC) as Smogon rendered it until 2026-11-25.</summary>
+        public static string TimeUntil2026_11_25(string cssClass, DateTime date)
+        {
+            var shown = DisplayTime(date);
+            return $"<time  class=\"{cssClass}u-dt\" dir=\"auto\" datetime=\"{date:yyyy-MM-ddTHH:mm:ss}Z\" data-timestamp=\"{Timestamp(date)}\" data-date=\"{shown.ToString("MMM d, yyyy", English)}\" data-time=\"{shown.ToString("h:mm tt", English)}\" data-short=\"1d\" title=\"{DisplayDate(shown)}\">{DisplayDate(shown)}</time>";
+        }
 
         private static string PageNav(string path, int pages, int current = 1)
         {

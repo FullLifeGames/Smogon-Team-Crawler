@@ -196,7 +196,7 @@ namespace SmogonTeamCrawler.Tests
             forum.AddThread(11, prefix: "SV &amp; OU")
                 .AddPage(new FakePost(2, new System.DateTime(2026, 11, 8, 13, 33, 0)))
                 .AddPage(new FakePost(3, new System.DateTime(2026, 11, 8, 13, 34, 0)))
-                .AddPage(new FakePost(4, new System.DateTime(2026, 11, 8, 13, 35, 0)));
+                .AddPage(new FakePost(4, new System.DateTime(2026, 11, 8, 18, 35, 0)));
             var html = SmogonHtml.Listing("/forums/forums/sv-ou-teams.748/", 1, 45, forum.Threads, forum.NodeId)
                 .Replace("/forums/threads/thread-10.10/", "/forums/threads/10/");
 
@@ -214,7 +214,7 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(items[1].Sticky, Is.False);
             Assert.That(items[1].Prefix, Is.EqualTo("SV & OU"));
             Assert.That(items[1].LastPage, Is.EqualTo(3));
-            Assert.That(items[1].LatestPostTimestamp, Is.EqualTo(SmogonHtml.Timestamp(new System.DateTime(2026, 11, 8, 13, 35, 0))));
+            Assert.That(items[1].LatestPostTimestamp, Is.EqualTo(SmogonHtml.Timestamp(new System.DateTime(2026, 11, 8, 18, 35, 0))));
             Assert.That(items[1].LatestPostDisplayDate, Is.EqualTo("Nov 8, 2026 at 1:35 PM"));
         }
 
@@ -250,6 +250,20 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(thread.LastPage, Is.EqualTo(8));
             Assert.That(SmogonPages.GetNumberOfPages(html), Is.EqualTo(2));
             Assert.That(SmogonPages.GetNodeId(html), Is.EqualTo(34));
+        }
+
+        [Test]
+        public void Parse_ReadsTheListingOf2026_12_13()
+        {
+            var items = ForumListingParser.Parse(SavedPages.ForumListing2026_12_13);
+
+            Assert.That(items, Has.Count.EqualTo(51));
+            // Its title has only the time, "11:29 AM (230 days, 21 hours, 18 minutes ago)"
+            var thread = items.Single(item => item.ThreadId == 3781440);
+            Assert.That(thread.LatestPostTimestamp, Is.EqualTo(1777217381));
+            Assert.That(thread.LatestPostDisplayDate, Is.EqualTo("Apr 26, 2026 at 11:29 AM"));
+            // The title has only the day, "Dec 12, 2026 (9 hours, 10 minutes ago)"
+            Assert.That(items.Single(item => item.LatestPostTimestamp == 1797133091).LatestPostDisplayDate, Is.EqualTo("Dec 12, 2026 at 10:38 PM"));
         }
 
         [Test]
