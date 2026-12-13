@@ -295,12 +295,13 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(Tags(teams), Does.Contain("B3"));
         }
 
-        [Test]
-        public async Task SearchThatCannotBeLoaded_WalksTheListing_AndReadsOnlyThreadsWithNewPosts()
+        [TestCase(HttpStatusCode.ServiceUnavailable)]
+        [TestCase(HttpStatusCode.SeeOther)] // redirected too often, as since 2026-12-13
+        public async Task SearchThatCannotBeLoaded_WalksTheListing_AndReadsOnlyThreadsWithNewPosts(HttpStatusCode status)
         {
             await FirstRun();
             _b.AddPage(new FakePost(23, _recent, "B3", "https://pokepast.es/b3"));
-            _search.FailWith = HttpStatusCode.ServiceUnavailable;
+            _search.FailWith = status;
 
             var teams = await Crawl();
 

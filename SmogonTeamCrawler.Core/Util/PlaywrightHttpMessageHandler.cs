@@ -1,6 +1,7 @@
 using Microsoft.Playwright;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -28,6 +29,13 @@ namespace SmogonTeamCrawler.Core.Util
 
         /// <summary>How long a bot check may take before its page is returned as it is.</summary>
         public TimeSpan ChallengeTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Redirects to follow for a request. The next one is returned as the response, as <see cref="SocketsHttpHandler"/>
+        /// does, so it counts as an answer and is not retried. Chromium alone follows 20 and then reports a network error:
+        /// on 2026-12-13 every results page of Smogon's search redirected to a new search, about 100 of them per run.
+        /// </summary>
+        public int MaxRedirects { get; set; } = 5;
     }
 
     /// <summary>
@@ -95,7 +103,8 @@ namespace SmogonTeamCrawler.Core.Util
             {
                 try
                 {
-                    if (response.Request.IsNavigationRequest && response.Frame == page.MainFrame && !IsRedirect(response.Status))
+                    if (response.Request.IsNavigationRequest && response.Frame == page.MainFrame
+                        && (!IsRedirect(response.Status) || RedirectsBefore(response.Request) >= _options.MaxRedirects))
                     {
                         documents.Add(response);
                     }
@@ -108,13 +117,24 @@ namespace SmogonTeamCrawler.Core.Util
 
             // Returns once the headers are in. The body is read as soon as it is complete, without waiting for the page's
             // scripts and stylesheets: only a bot check needs its script to run, and the tab stays open for that.
-            var current = await page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.Commit, Timeout = 0 })
-                .WaitAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new HttpRequestException($"The browser received no response for {url}");
+            // A redirect beyond the limit ends the wait, and closing the tab ends the browser's chain.
+            var navigation = page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.Commit, Timeout = 0 });
+            Ignore(navigation);
+            var early = await documents.NewerThanAsync(null, navigation, null, cancellationToken).ConfigureAwait(false);
+            var current = early != null && IsRedirect(early.Status)
+                ? early
+                : await navigation.WaitAsync(cancellationToken).ConfigureAwait(false)
+                    ?? throw new HttpRequestException($"The browser received no response for {url}");
             var challengeDeadline = DateTime.UtcNow + _options.ChallengeTimeout;
 
             while (true)
             {
+                if (IsRedirect(current.Status))
+                {
+                    var headers = current.Headers.Select(header => new Header { Name = header.Key, Value = header.Value });
+                    return ToHttpResponse(request, current.Status, $"redirected more than {_options.MaxRedirects} times", headers, []);
+                }
+
                 // A bot check can reload the page before its own body is complete. That body never arrives
                 // (Playwright's BodyAsync does not return), so the next document ends the wait as well.
                 var bodyTask = current.BodyAsync();
@@ -162,7 +182,7 @@ namespace SmogonTeamCrawler.Core.Util
 
         private static void Ignore(Task task) => task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
-        /// <summary>The documents (main frame responses after redirects) a tab loaded, newest last.</summary>
+        /// <summary>The documents (main frame responses after redirects, or a redirect beyond the limit) a tab loaded, newest last.</summary>
         private sealed class DocumentTracker
         {
             private readonly object _lock = new();
@@ -185,7 +205,7 @@ namespace SmogonTeamCrawler.Core.Util
             /// Waits for a document loaded after <paramref name="current"/>. Returns null once <paramref name="until"/>
             /// completes or the timeout (null: none) passes first.
             /// </summary>
-            public async Task<IResponse?> NewerThanAsync(IResponse current, Task? until, TimeSpan? timeout, CancellationToken cancellationToken)
+            public async Task<IResponse?> NewerThanAsync(IResponse? current, Task? until, TimeSpan? timeout, CancellationToken cancellationToken)
             {
                 using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 if (timeout != null)
@@ -226,6 +246,17 @@ namespace SmogonTeamCrawler.Core.Util
             && _options.IsChallenge(Encoding.UTF8.GetString(body));
 
         private static bool IsRedirect(int status) => status is 301 or 302 or 303 or 307 or 308;
+
+        /// <summary>The redirects that led to a request.</summary>
+        private static int RedirectsBefore(IRequest request)
+        {
+            var redirects = 0;
+            for (var from = request.RedirectedFrom; from != null; from = from.RedirectedFrom)
+            {
+                redirects++;
+            }
+            return redirects;
+        }
 
         private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
