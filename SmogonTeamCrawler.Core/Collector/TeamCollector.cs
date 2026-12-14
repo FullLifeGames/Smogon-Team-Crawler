@@ -29,9 +29,13 @@ namespace SmogonTeamCrawler.Core.Collector
 
         /// <summary>
         /// The version of the page parser, stored with each page. 1: teams typed into posts. 2: lists of sets to choose
-        /// from are no teams. Pages an older parser read are read again where this one finds other teams (<see cref="IsReadAgain"/>).
+        /// from are no teams. 3: every different paste of a post. Pages an older parser read are read again where this one
+        /// finds other teams (<see cref="IsReadAgain"/>).
         /// </summary>
-        public const int ParserVersion = 2;
+        public const int ParserVersion = 3;
+
+        /// <summary>From this day on (UTC), Smogon's pages are minified: version 2 read only the first of several links side by side.</summary>
+        private static readonly DateTime FirstMinifiedPages = new(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
 
         /// <summary>
         /// The last year whose posts still typed teams more than now and then: random pages up to 2016 gave a typed team
@@ -591,12 +595,15 @@ namespace SmogonTeamCrawler.Core.Collector
         /// <item>Version 0 missed teams typed into posts: its pages without teams up to <see cref="LastYearOfTypedTeams"/>,
         /// and those of team forums (Rate My Team, team showcases, the teams of a tier), which typed them for longer.</item>
         /// <item>Version 1 took lists of sets for teams: its pages with teams.</item>
+        /// <item>Version 2 missed linked pastes on minified pages (<see cref="FirstMinifiedPages"/>): those with teams, as it
+        /// read the first link.</item>
         /// </list>
         /// </summary>
         internal static bool IsReadAgain(PageCrawlState page, string forumUrl) => page.ParserVersion switch
         {
             0 => page.Teams.Count == 0 && (page.NewestPostDate.Year <= LastYearOfTypedTeams || TeamForumRegex().IsMatch(forumUrl)),
             1 => page.Teams.Count > 0,
+            2 => page.Teams.Count > 0 && page.FetchedAt >= FirstMinifiedPages,
             _ => false,
         };
 
@@ -1015,9 +1022,26 @@ namespace SmogonTeamCrawler.Core.Collector
         {
             var teams = new List<string>();
             var lineDataHandler = new LineDataHandler();
+            var links = new HashSet<string>();
             foreach (var line in text.Split('\n'))
             {
-                await HandleLine(teams, line, lineDataHandler).ConfigureAwait(false);
+                HandleBlockLine(teams, line, lineDataHandler);
+                // Since 2026-12-14, the links of linked images side by side are in one line. One team often has a link per Pokémon.
+                foreach (var link in PasteLinkRegex().Matches(line).Select(match => match.Value).Where(links.Add))
+                {
+                    if (await GetPastedTeamAsync(link).ConfigureAwait(false) is { } team)
+                    {
+                        teams.Add(team);
+                    }
+                }
+                foreach (var (teamId, password) in ShowdownTeams.FindLinks(line).Where(link => links.Add(ShowdownTeams.ApiUrl(link.Id, link.Password))))
+                {
+                    var team = await GetShowdownTeamAsync(teamId, password).ConfigureAwait(false);
+                    if (IsTeam(team))
+                    {
+                        teams.Add(team);
+                    }
+                }
             }
             if (teams.Count == 0 && PostTextTeams.MayHaveSets(text))
             {
@@ -1101,7 +1125,8 @@ namespace SmogonTeamCrawler.Core.Collector
             }
         }
 
-        private async Task HandleLine(ICollection<string> currentTeams, string line, LineDataHandler lineDataHandler)
+        /// <summary>Collects the text of a block (spoiler, quote) and adds it if it is a team.</summary>
+        private void HandleBlockLine(ICollection<string> currentTeams, string line, LineDataHandler lineDataHandler)
         {
             if (line.Contains("<div class=\"bbCodeBlock-content\">") || (line.Contains("</summary><div>") && !line.Contains("</details>")))
             {
@@ -1139,48 +1164,6 @@ namespace SmogonTeamCrawler.Core.Collector
                     lineDataHandler.BlockTextBuilder = new StringBuilder();
                 lineDataHandler.BlockTextBuilder.Append(line).Append('\n');
             }
-            if (line.Contains("pokepast.es/"))
-            {
-                var pasteUrl = ExtractUrl(line, "pokepast.es/");
-                pasteUrl = "https://" + pasteUrl;
-                if (!pasteUrl.Contains("/img/"))
-                {
-                    var pokePasteTeam = await GetTeamFromPokepasteURL(pasteUrl).ConfigureAwait(false);
-                    if (IsTeam(pokePasteTeam))
-                    {
-                        currentTeams.Add(pokePasteTeam);
-                    }
-                }
-            }
-            if (line.Contains("pastebin.com/"))
-            {
-                var pasteUrl = ExtractUrl(line, "pastebin.com/");
-                var pasteString = await GetTeamFromBinner(pasteUrl, "pastebin.com").ConfigureAwait(false);
-                if (pasteString != null)
-                {
-                    currentTeams.Add(pasteString);
-                }
-            }
-            if (line.Contains("hastebin.com/"))
-            {
-                var pasteUrl = ExtractUrl(line, "hastebin.com/");
-                var pasteString = await GetTeamFromBinner(pasteUrl, "hastebin.com").ConfigureAwait(false);
-                if (pasteString != null)
-                {
-                    currentTeams.Add(pasteString);
-                }
-            }
-            if (line.Contains("psim.us/t/") || line.Contains("pokemonshowdown.com/"))
-            {
-                foreach (var (teamId, password) in ShowdownTeams.FindLinks(line))
-                {
-                    var showdownTeam = await GetShowdownTeamAsync(teamId, password).ConfigureAwait(false);
-                    if (IsTeam(showdownTeam))
-                    {
-                        currentTeams.Add(showdownTeam);
-                    }
-                }
-            }
             lineDataHandler.LastLine = line;
         }
 
@@ -1197,54 +1180,26 @@ namespace SmogonTeamCrawler.Core.Collector
             return await GetPasteAsync(apiUrl, response => ShowdownTeams.FromApiResponse(response, names)).ConfigureAwait(false);
         }
 
-        private static string ExtractUrl(string line, string urlPart)
+        [GeneratedRegex(@"(?:pokepast\.es|pastebin\.com|hastebin\.com)/[^ ""<]+")]
+        private static partial Regex PasteLinkRegex();
+
+        /// <summary>The team of a paste link (without "https://"), null if it has none.</summary>
+        private async Task<string?> GetPastedTeamAsync(string link)
         {
-            var startIndex = line.IndexOf(urlPart);
-            if (startIndex == -1) return "";
-            
-            var pasteUrl = line[startIndex..];
-            if (pasteUrl.Contains(' ') || pasteUrl.Contains('"') || pasteUrl.Contains('<'))
+            if (!link.StartsWith("pokepast.es/"))
             {
-                var nearest = int.MaxValue;
-                var space = pasteUrl.IndexOf(" ");
-                var quotation = pasteUrl.IndexOf("\"");
-                var arrow = pasteUrl.IndexOf("<");
-
-                foreach (var pos in new[] { space, quotation, arrow })
-                {
-                    if (pos != -1 && pos < nearest)
-                    {
-                        nearest = pos;
-                    }
-                }
-
-                if (nearest != int.MaxValue)
-                {
-                    pasteUrl = pasteUrl[..nearest];
-                }
+                return await GetTeamFromBinner(link, link[..link.IndexOf('/')]).ConfigureAwait(false);
             }
-            return pasteUrl;
+            if (link.Contains("/img/"))
+            {
+                return null;
+            }
+            var team = await GetTeamFromPokepasteURL("https://" + link).ConfigureAwait(false);
+            return IsTeam(team) ? team : null;
         }
 
         private async Task<string?> GetTeamFromBinner(string pasteUrl, string urlRoot)
         {
-            if (pasteUrl.Contains(' ') || pasteUrl.Contains('"') || pasteUrl.Contains('<'))
-            {
-                var nearest = int.MaxValue;
-                var space = pasteUrl.IndexOf(" ");
-                var quotation = pasteUrl.IndexOf("\"");
-                var arrow = pasteUrl.IndexOf("<");
-
-                foreach (var pos in new int[] { space, quotation, arrow })
-                {
-                    if (pos != -1 && pos < nearest)
-                    {
-                        nearest = pos;
-                    }
-                }
-
-                pasteUrl = pasteUrl[..nearest];
-            }
             if (pasteUrl.Contains("/raw/"))
             {
                 pasteUrl = "https://" + pasteUrl;

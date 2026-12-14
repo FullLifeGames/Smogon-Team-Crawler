@@ -8,6 +8,7 @@ using SmogonTeamCrawler.Core.Util;
 using SmogonTeamCrawler.Tests.Fakes;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -669,10 +670,18 @@ namespace SmogonTeamCrawler.Tests
         [TestCase(0, true, 2012, ForumUrl, ExpectedResult = false, TestName = "Version 0, pasted teams")]
         [TestCase(1, true, 2024, ForumUrl, ExpectedResult = true, TestName = "Version 1, teams")]
         [TestCase(1, false, 2012, ForumUrl, ExpectedResult = false, TestName = "Version 1, no teams")]
-        [TestCase(2, true, 2012, ForumUrl, ExpectedResult = false, TestName = "Version 2")]
-        public bool PagesOfAnOlderParser_AreReadAgain_WhereThisOneFindsOtherTeams(int version, bool teams, int year, string forumUrl)
+        [TestCase(2, true, 2012, ForumUrl, ExpectedResult = false, TestName = "Version 2, teams, read before the minified pages")]
+        [TestCase(2, true, 2012, ForumUrl, "2026-12-14T09:36:00Z", ExpectedResult = true, TestName = "Version 2, teams, minified")]
+        [TestCase(2, false, 2012, ForumUrl, "2026-12-14T09:36:00Z", ExpectedResult = false, TestName = "Version 2, no teams, minified")]
+        [TestCase(3, true, 2012, ForumUrl, "2026-12-14T09:36:00Z", ExpectedResult = false, TestName = "Version 3")]
+        public bool PagesOfAnOlderParser_AreReadAgain_WhereThisOneFindsOtherTeams(int version, bool teams, int year, string forumUrl, string fetchedAt = "2026-12-12T02:05:00Z")
         {
-            var page = new PageCrawlState { ParserVersion = version, NewestPostDate = new DateTime(year, 12, 31) };
+            var page = new PageCrawlState
+            {
+                ParserVersion = version,
+                NewestPostDate = new DateTime(year, 12, 31),
+                FetchedAt = DateTime.Parse(fetchedAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
+            };
             if (teams)
             {
                 page.Teams.Add(new Team(SmogonHtml.TeamText("X1", ""), 0, Old, ForumUrl, "Someone", ""));

@@ -4,6 +4,7 @@ using SmogonTeamCrawler.Core.Collector;
 using SmogonTeamCrawler.Core.Util;
 using SmogonTeamCrawler.Tests.Fakes;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -20,7 +21,8 @@ namespace SmogonTeamCrawler.Tests
         {
             var page = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage, "", DateTime.UtcNow);
 
-            // The 19 teams of the run of 2026-11-25 (author and likes as in its log, the old markup), and one posted since
+            // The 19 teams of the run of 2026-11-25 (author and likes as in its log, the old markup), one posted since, and the
+            // second link of a line
             var teams = page.Teams.Select(team => (Post: team.URL[(team.URL.IndexOf('#') + 1)..], team.PostedBy, team.Likes, team.PostDate)).ToList();
             Assert.That(teams.Distinct(), Is.EqualTo(new[]
             {
@@ -37,13 +39,12 @@ namespace SmogonTeamCrawler.Tests
                 ("post-11201742", "TheShowdownHero", 0, new DateTime(2026, 11, 24, 12, 25, 0)),
                 ("post-11202459", "Cancel cult", 0, new DateTime(2026, 11, 25, 15, 3, 0)),
             }));
-            Assert.That(teams, Has.Count.EqualTo(20));
+            Assert.That(teams, Has.Count.EqualTo(21));
             Assert.That(teams.Count(team => team.Post == "post-11186177"), Is.EqualTo(6));
             Assert.That(teams.Count(team => team.Post == "post-11197006"), Is.EqualTo(4));
             Assert.That(page.Teams.All(team => team.URL.StartsWith(SavedPages.ThreadPageUrl + "page-29#post-")), Is.True);
             Assert.That(page.NewestPostDate, Is.EqualTo(new DateTime(2026, 11, 25, 15, 3, 0)));
-            // Two links in one line: the first is the team, as before
-            Assert.That(page.Teams.Single(team => team.URL.EndsWith("#post-11190622")).TeamString.TrimStart(), Does.StartWith("Monecaf7796eaa548e8x1 @"));
+            Assert.That(teams.Count(team => team.Post == "post-11190622"), Is.EqualTo(2), "two links in one line");
         }
 
         [Test]
@@ -53,12 +54,30 @@ namespace SmogonTeamCrawler.Tests
 
             var page = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage2026_12_14, "", DateTime.UtcNow);
 
-            Assert.That(page.Teams.Take(20).Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString)),
+            Assert.That(page.Teams.Take(21).Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString)),
                 Is.EqualTo(before.Teams.Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString))));
             Assert.That(page.Teams.Single(team => team.URL.EndsWith("#post-11202459")).Likes, Is.EqualTo(1), "0 on 2026-11-26");
             // The four teams of a post written since
-            Assert.That(page.Teams.Skip(20).Select(team => (team.URL, team.PostedBy, team.Likes, team.PostDate)),
+            Assert.That(page.Teams.Skip(21).Select(team => (team.URL, team.PostedBy, team.Likes, team.PostDate)),
                 Is.EqualTo(Enumerable.Repeat((SavedPages.ThreadPageUrl + "page-29#post-11208203", "Sami", 2, new DateTime(2026, 12, 3, 5, 39, 0)), 4)));
+        }
+
+        [Test]
+        public async Task LinkedSpritesSideBySide_GiveEachPasteOnce()
+        {
+            // As in post 11208516: a link per Pokémon, all in one line since 2026-12-14
+            static string Sprite(string paste) => $"<a href=\"https://pokepast.es/{paste}\" target=\"_blank\" class=\"link\" rel=\"nofollow ugc noopener\"><img src=\"https://www.smogon.com/__uploads/x.png\"\n\t\t style=\"\" width=\"80\" height=\"80\" /></a>\n";
+
+            var teams = await ReadPost(Sprite("aa") + Sprite("aa") + Sprite("bb") + "<br />\n" + Sprite("cc") + Sprite("aa") + "<br />\n");
+
+            Assert.That(teams.Select(team => team.TrimStart()[..5]), Is.EqualTo(new[] { "Monaa", "Monbb", "Moncc" }));
+        }
+
+        private static async Task<List<string>> ReadPost(string text)
+        {
+            var thread = new FakeThread(1).AddPage(new FakePost(11, new DateTime(2026, 12, 14), Text: text));
+            var page = await Collector().AnalyzePageAsync(thread.Url, 1, SmogonHtml.Minified(SmogonHtml.ThreadPage(thread, 1)), "", DateTime.UtcNow);
+            return page.Teams.Select(team => team.TeamString).ToList();
         }
 
         [TestCase("author")]
