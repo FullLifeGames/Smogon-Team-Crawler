@@ -1,4 +1,5 @@
-﻿using NeoSmart.Caching.Sqlite;
+﻿using Microsoft.Data.Sqlite;
+using NeoSmart.Caching.Sqlite;
 using Newtonsoft.Json;
 using SmogonTeamCrawler.Core.Collector;
 using SmogonTeamCrawler.Core.Util;
@@ -22,6 +23,8 @@ const string Usage = """
     The crawl state is kept in SmogonDump.db.
     Pages are loaded with Chromium (Playwright), which is downloaded on the first run.
     """;
+
+const string CachePath = "SmogonDump.db";
 
 var collectorOptions = new CollectorOptions();
 var httpOptions = new PoliteHttpOptions();
@@ -72,16 +75,9 @@ try
     var folderPath = "Teams/";
     Directory.CreateDirectory(folderPath);
 
-    var teamCrawler = new SmogonTeamCrawler.Core.Crawler.SmogonTeamCrawler(
-        new SqliteCache(
-            new SqliteCacheOptions()
-            {
-                MemoryOnly = false,
-                CachePath = "SmogonDump.db",
-            }
-        ),
-        collectorOptions
-    );
+    var cache = new SqliteCache(new SqliteCacheOptions { MemoryOnly = false, CachePath = CachePath });
+    collectorOptions.CacheKeys = ReadCacheKeys();
+    var teamCrawler = new SmogonTeamCrawler.Core.Crawler.SmogonTeamCrawler(cache, collectorOptions);
 
     var crawlRequest = new SmogonTeamCrawler.Core.Data.CrawlRequest()
     {
@@ -180,4 +176,20 @@ finally
     Console.WriteLine(httpHandler.Statistics);
     // Closes the browser
     Common.HttpClient.Dispose();
+}
+
+// The table of NeoSmart.Caching.Sqlite
+static List<string> ReadCacheKeys()
+{
+    using var connection = new SqliteConnection("Data Source=" + CachePath);
+    connection.Open();
+    using var command = connection.CreateCommand();
+    command.CommandText = "SELECT key FROM cache";
+    using var reader = command.ExecuteReader();
+    var keys = new List<string>();
+    while (reader.Read())
+    {
+        keys.Add(reader.GetString(0));
+    }
+    return keys;
 }

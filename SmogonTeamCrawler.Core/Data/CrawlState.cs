@@ -1,5 +1,7 @@
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SmogonTeamCrawler.Core.Data
 {
@@ -54,10 +56,18 @@ namespace SmogonTeamCrawler.Core.Data
         public string Url { get; set; } = "";
         /// <summary>The forum whose listing showed this thread last; used to drop threads that were moved.</summary>
         public string ForumUrl { get; set; } = "";
+        /// <summary>
+        /// The thread dropped out of its forum's listing, and its page is gone or in no crawled forum. Only tells that it needs
+        /// no further look; a listing that shows it again counts.
+        /// </summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool Gone { get; set; }
         /// <summary>Unix timestamp (seconds) of the latest post when the thread was last read; 0 means unknown.</summary>
         public long LatestPostTimestamp { get; set; }
         public int NumberOfPages { get; set; }
         public Dictionary<int, PageCrawlState> Pages { get; set; } = [];
+        [JsonIgnore]
+        public bool HasTeams => Pages.Values.Any(page => page.Teams.Count > 0);
     }
 
     public class PageCrawlState

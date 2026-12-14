@@ -49,6 +49,9 @@ namespace SmogonTeamCrawler.Core.Collector
         /// </summary>
         private const int MaxPagesWaitingForPastes = 25;
 
+        /// <summary>A run looks for at most this many threads that dropped out of a listing; the others stay until a later run.</summary>
+        private const int MaxThreadsLookedFor = 50;
+
         private readonly CrawlStateStore _store;
         private readonly CollectorOptions _options;
         private readonly HttpClient _httpClient;
@@ -56,6 +59,11 @@ namespace SmogonTeamCrawler.Core.Collector
         private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _pastesInFlight = new();
         private readonly Lazy<Task<ShowdownNames>> _showdownNames;
         private readonly PostSearch _postSearch;
+        /// <summary>The forums collected so far, with the parameters they were collected with.</summary>
+        private readonly Dictionary<string, (string Tier, bool PrefixUsage)> _collectedForums = [];
+        /// <summary>Threads with teams that no listing shows any more, with the forum that listed them last (<see cref="FindUnlistedThreadsAsync"/>).</summary>
+        private readonly Dictionary<long, string> _unlistedThreads;
+        private int _threadsLookedFor;
         private int _failedThreadPagesInARow;
         private bool _searchUnavailable;
 
@@ -74,6 +82,7 @@ namespace SmogonTeamCrawler.Core.Collector
             _httpClient = _options.HttpClient ?? Common.HttpClient;
             _showdownNames = new Lazy<Task<ShowdownNames>>(() => ShowdownNames.LoadAsync(_httpClient));
             _postSearch = new PostSearch(GetPageAsync);
+            _unlistedThreads = _store.FindUnlistedThreads(_options.CacheKeys);
         }
 
         public async Task<IDictionary<string, ICollection<Team>>> Collect(IDictionary<string, string> tierToLinks, bool prefixUsage)
@@ -86,11 +95,15 @@ namespace SmogonTeamCrawler.Core.Collector
             {
                 await CollectFromForumAsync(collectedTeams, kv.Key, kv.Value, prefixUsage, sinceLastRuns).ConfigureAwait(false);
             }
+            await FindUnlistedThreadsAsync(collectedTeams).ConfigureAwait(false);
             return collectedTeams;
         }
 
-        public Task CollectFromForum(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage) =>
-            CollectFromForumAsync(collectedTeams, tier, url, prefixUsage, sinceLastRuns: null);
+        public async Task CollectFromForum(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage)
+        {
+            await CollectFromForumAsync(collectedTeams, tier, url, prefixUsage, sinceLastRuns: null).ConfigureAwait(false);
+            await FindUnlistedThreadsAsync(collectedTeams).ConfigureAwait(false);
+        }
 
         private async Task CollectFromForumAsync(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage, ForumSearch? sinceLastRuns)
         {
@@ -137,6 +150,7 @@ namespace SmogonTeamCrawler.Core.Collector
                 summary += $", {reread} thread(s) read again by the new parser";
             }
 
+            _collectedForums[url] = (tier, prefixUsage);
             var teamCount = 0;
             foreach (var (threadId, entry) in forum.Threads.ToList())
             {
@@ -151,21 +165,12 @@ namespace SmogonTeamCrawler.Core.Collector
                     forum.Threads.Remove(threadId);
                     continue;
                 }
-
-                var identifier = prefixUsage ? entry.Prefix : tier;
-                if (!collectedTeams.TryGetValue(identifier, out var teams))
+                if (_unlistedThreads.TryGetValue(threadId, out var lastForumUrl) && lastForumUrl == url)
                 {
-                    teams = new List<Team>();
-                    collectedTeams.Add(identifier, teams);
+                    // Its teams follow once it was looked for
+                    continue;
                 }
-                foreach (var page in state.Pages.OrderBy(kv => kv.Key))
-                {
-                    foreach (var team in page.Value.Teams)
-                    {
-                        teams.Add(team);
-                        teamCount++;
-                    }
-                }
+                teamCount += AddTeams(collectedTeams, prefixUsage ? entry.Prefix : tier, state);
             }
 
             forum.Complete = true;
@@ -174,6 +179,88 @@ namespace SmogonTeamCrawler.Core.Collector
             _store.SetForum(url, forum);
 
             Console.WriteLine($"{tier}: {summary}, {forum.Threads.Count} thread(s) known, {teamCount} team(s)");
+        }
+
+        /// <summary>Adds the teams of a thread; returns their number.</summary>
+        private static int AddTeams(IDictionary<string, ICollection<Team>> collectedTeams, string identifier, ThreadCrawlState thread)
+        {
+            if (!collectedTeams.TryGetValue(identifier, out var teams))
+            {
+                teams = new List<Team>();
+                collectedTeams.Add(identifier, teams);
+            }
+            var before = teams.Count;
+            foreach (var team in thread.Pages.OrderBy(kv => kv.Key).SelectMany(kv => kv.Value.Teams))
+            {
+                teams.Add(team);
+            }
+            return teams.Count - before;
+        }
+
+        /// <summary>
+        /// Reads where the threads with teams are that no listing shows any more, and adds their teams. A moved thread keeps
+        /// its date, so a walk of its new forum can stop before it; its page names that forum, which lists it from then on.
+        /// Until its page was read, a thread stays in its old forum. Deleted and merged threads, and those in a forum that is
+        /// not crawled, drop out.
+        /// </summary>
+        private async Task FindUnlistedThreadsAsync(IDictionary<string, ICollection<Team>> collectedTeams)
+        {
+            foreach (var (threadId, oldForumUrl) in _unlistedThreads.OrderBy(kv => kv.Key).ToList())
+            {
+                _unlistedThreads.Remove(threadId);
+                var thread = _store.GetThread(threadId)!;
+                if (thread.ForumUrl != oldForumUrl)
+                {
+                    // The listing of another forum showed it in this run
+                    continue;
+                }
+                if (_threadsLookedFor < MaxThreadsLookedFor)
+                {
+                    _threadsLookedFor++;
+                    await LookForThreadAsync(threadId, thread).ConfigureAwait(false);
+                }
+                if (_collectedForums.TryGetValue(thread.ForumUrl, out var forum) && _store.GetForum(thread.ForumUrl)!.Threads.TryGetValue(threadId, out var entry))
+                {
+                    AddTeams(collectedTeams, forum.PrefixUsage ? entry.Prefix : forum.Tier, thread);
+                }
+            }
+        }
+
+        /// <summary>Puts a thread into the list of the forum its page names. If the page cannot be read, nothing changes.</summary>
+        private async Task LookForThreadAsync(long threadId, ThreadCrawlState thread)
+        {
+            var (site, failure) = await GetThreadPageAsync(thread.Url).ConfigureAwait(false);
+            if (failure == ThreadUpdate.Failed)
+            {
+                return;
+            }
+            var place = site != null ? SmogonPages.GetThreadPlace(site) : null;
+            if (site != null && place == null)
+            {
+                Console.WriteLine($"{thread.Url} does not name its forum; it is looked for again next run");
+                return;
+            }
+
+            var oldForumUrl = thread.ForumUrl;
+            // A merged thread leads to the one that has its posts now.
+            var newForumUrl = place?.ThreadId == threadId ? place.Value.ForumUrl : null;
+            if (newForumUrl != oldForumUrl && _store.GetForum(oldForumUrl) is { } oldForum && oldForum.Threads.Remove(threadId))
+            {
+                _store.SetForum(oldForumUrl, oldForum);
+            }
+            if (newForumUrl != null && _store.GetForum(newForumUrl) is { } newForum)
+            {
+                newForum.Threads[threadId] = new ForumThreadEntry { Url = thread.Url, Prefix = place!.Value.Prefix };
+                _store.SetForum(newForumUrl, newForum);
+                thread.ForumUrl = newForumUrl;
+                Console.WriteLine($"{thread.Url} left the listing of {oldForumUrl} and is in {newForumUrl}");
+            }
+            else
+            {
+                thread.Gone = true;
+                Console.WriteLine($"{thread.Url} left the listing of {oldForumUrl} and is gone{(newForumUrl != null ? ": " + newForumUrl + " is not crawled" : "")}");
+            }
+            _store.SetThread(threadId, thread);
         }
 
         private enum Discovery
@@ -497,11 +584,18 @@ namespace SmogonTeamCrawler.Core.Collector
 
             if (walkedAllPages)
             {
-                // Threads missing from a complete listing were deleted or moved away.
+                // Threads missing from a complete listing were deleted or moved away. Those with teams are looked for first.
                 foreach (var threadId in forum.Threads.Keys.Where(id => !seen.Contains(id)).ToList())
                 {
-                    forum.Threads.Remove(threadId);
                     forum.RetryThreads.Remove(threadId);
+                    if (_store.GetThread(threadId) is { HasTeams: true } thread && thread.ForumUrl == url)
+                    {
+                        _unlistedThreads[threadId] = url;
+                    }
+                    else
+                    {
+                        forum.Threads.Remove(threadId);
+                    }
                 }
             }
 

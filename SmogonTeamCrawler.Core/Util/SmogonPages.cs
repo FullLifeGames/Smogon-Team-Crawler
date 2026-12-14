@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace SmogonTeamCrawler.Core.Util
@@ -235,6 +237,31 @@ namespace SmogonTeamCrawler.Core.Util
         {
             var id = NodeIdRegex().Match(forumUrl);
             return id.Success ? long.Parse(id.Groups[1].Value) : null;
+        }
+
+        [GeneratedRegex("<link rel=\"canonical\" href=\"[^\"]*/forums/threads/(?:[^\"/]*\\.)?(\\d+)/")]
+        private static partial Regex CanonicalThreadRegex();
+
+        [GeneratedRegex("<ul class=\"p-breadcrumbs\\b.*?</ul>", RegexOptions.Singleline)]
+        private static partial Regex BreadcrumbsRegex();
+
+        [GeneratedRegex("<a href=\"(/forums/forums/[^\"]+)\"")]
+        private static partial Regex ForumLinkRegex();
+
+        [GeneratedRegex("<h1 class=\"p-title-value\"><span class=\"label\\b[^>]*>(.*?)</span>", RegexOptions.Singleline)]
+        private static partial Regex ThreadPrefixRegex();
+
+        /// <summary>
+        /// The thread that a thread page shows, which is another one for a merged thread, with its prefix and its forum, the last
+        /// one of the breadcrumbs. Null if the page does not name thread or forum.
+        /// </summary>
+        public static (long ThreadId, string Prefix, string ForumUrl)? GetThreadPlace(string html)
+        {
+            var thread = CanonicalThreadRegex().Match(html);
+            var forum = ForumLinkRegex().Matches(BreadcrumbsRegex().Match(html).Value).LastOrDefault();
+            return thread.Success && forum != null
+                ? (long.Parse(thread.Groups[1].Value), WebUtility.HtmlDecode(ThreadPrefixRegex().Match(html).Groups[1].Value).Trim(), Common.SMOGON_URL + forum.Groups[1].Value)
+                : null;
         }
 
         [GeneratedRegex("data-container-key=\"node-(\\d+)\"")]

@@ -45,6 +45,13 @@ namespace SmogonTeamCrawler.Core.Collector
         /// </summary>
         public IList<string> ListingForums { get; set; } = ["RBY", "GSC", "Past Gen", "Old Gen", "Oldgen"];
 
+        /// <summary>
+        /// The keys of the cache, which <see cref="Microsoft.Extensions.Caching.Distributed.IDistributedCache"/> cannot list.
+        /// With them, the crawler looks for the stored threads with teams that no forum lists: until 3.2.2, threads that moved
+        /// to another forum were dropped.
+        /// </summary>
+        public IEnumerable<string> CacheKeys { get; set; } = [];
+
         /// <summary>HttpClient for all requests; defaults to <see cref="Util.Common.HttpClient"/>.</summary>
         public HttpClient? HttpClient { get; set; }
     }

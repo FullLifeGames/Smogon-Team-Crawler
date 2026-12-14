@@ -78,7 +78,7 @@ namespace SmogonTeamCrawler.Tests.Fakes
             {
                 for (var page = 1; page <= thread.Pages.Count; page++)
                 {
-                    var html = SmogonHtml.Minified(SmogonHtml.ThreadPage(thread, page, PostTag));
+                    var html = SmogonHtml.Minified(SmogonHtml.ThreadPage(thread, page, PostTag, path));
                     http.Html(SmogonHtml.PageUrl(thread.Url, page), html);
                     foreach (var post in thread.Pages[page - 1])
                     {
@@ -376,11 +376,19 @@ namespace SmogonTeamCrawler.Tests.Fakes
         /// <summary>The opening tag of a post before November 2026.</summary>
         public const string PostTagBefore2026 = "<article class=\"message message--post js-post js-inlineModContainer  \"";
 
-        public static string ThreadPage(FakeThread thread, int page, string postTag = PostTag)
+        /// <param name="forumPath">The forum the page names in its breadcrumbs.</param>
+        public static string ThreadPage(FakeThread thread, int page, string postTag = PostTag, string forumPath = "/forums/forums/overused.726/")
         {
             var threadPath = new Uri(thread.Url).AbsolutePath;
             var html = new StringBuilder();
-            html.Append("<!DOCTYPE html>\n<html id=\"forum\" lang=\"en-US\"\n\tdata-app=\"public\"\n\tdata-cookie-prefix=\"forum_\"\n\tclass=\"template-thread_view\">\n<body>\n");
+            html.Append("<!DOCTYPE html>\n<html id=\"forum\" lang=\"en-US\"\n\tdata-app=\"public\"\n\tdata-cookie-prefix=\"forum_\"\n\tclass=\"template-thread_view\">\n<head><link rel=\"canonical\" href=\"");
+            html.Append(PageUrl(thread.Url, page) + "\" /></head>\n<body>\n<ul class=\"p-breadcrumbs \" itemscope itemtype=\"https://schema.org/BreadcrumbList\">\n");
+            foreach (var path in new[] { "/forums/", "/forums/forums/parent-forum.1/", forumPath })
+            {
+                html.Append($"<li itemprop=\"itemListElement\" itemscope itemtype=\"https://schema.org/ListItem\">\n<a href=\"{path}\" itemprop=\"item\">\n<span itemprop=\"name\">Name</span>\n</a>\n</li>\n");
+            }
+            var label = thread.Prefix.Length > 0 ? $"<span class=\"label label--blue\" dir=\"auto\">{thread.Prefix}</span><span class=\"label-append\">&nbsp;</span>" : "";
+            html.Append($"</ul>\n<h1 class=\"p-title-value\">{label}Thread {thread.Id}</h1>\n");
             html.Append(PageNav(threadPath, thread.Pages.Count, page));
             html.Append("<div class=\"block-body js-replyNewMessageContainer\">\n");
             foreach (var post in thread.Pages[page - 1])

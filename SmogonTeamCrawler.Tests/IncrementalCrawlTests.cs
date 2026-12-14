@@ -539,6 +539,153 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(Tags(collected["gen9Gen 9 OU Archive"]), Is.EqualTo(new[] { "C1", "Z1" }));
         }
 
+        private const string ArchiveUrl = "https://www.smogon.com/forums/forums/gen-9-ou-archive.841/";
+        private const string ArchiveTier = "gen9Gen 9 OU Archive";
+
+        private Task<IDictionary<string, ICollection<Team>>> CrawlWith(FakeForum archive, CollectorOptions? options = null)
+        {
+            _forum.Publish(_http);
+            archive.Publish(_http);
+            _http.Requests.Clear();
+            options ??= new CollectorOptions();
+            options.UseSearch = false;
+            options.HttpClient = new HttpClient(_http);
+            return new TeamCollector(_cache, options).Collect(new Dictionary<string, string> { [Tier] = ForumUrl, [ArchiveTier] = ArchiveUrl }, false);
+        }
+
+        /// <summary>
+        /// Thread C leaves the first forum after a run. The archive has four listing pages, of which the next run reads the
+        /// first one: everything after it is newer than C.
+        /// </summary>
+        private async Task<FakeForum> CrawlBeforeThreadCLeaves()
+        {
+            _forum.ThreadsPerPage = 40;
+            var archive = new FakeForum(ArchiveUrl) { ThreadsPerPage = 2 };
+            for (var id = 90; id < 96; id++)
+            {
+                archive.AddThread(id).AddPage(new FakePost(id * 10, Old.AddDays(id), "Z" + id));
+            }
+            await CrawlWith(archive);
+            _forum.Threads.Remove(_c);
+            return archive;
+        }
+
+        [Test]
+        public async Task MovedThread_BehindTheReadPartOfTheNewListing_IsFoundThroughItsPage()
+        {
+            var archive = await CrawlBeforeThreadCLeaves();
+            archive.Threads.Add(_c);
+
+            var collected = await CrawlWith(archive);
+
+            Assert.That(_http.Requests, Is.EqualTo(new[] { ForumUrl, ArchiveUrl, _c.Url }));
+            Assert.That(Tags(collected[Tier]), Is.EqualTo(new[] { "A1", "B1", "B2" }));
+            Assert.That(Tags(collected[ArchiveTier]), Is.EqualTo(new[] { "C1", "Z90", "Z91", "Z92", "Z93", "Z94", "Z95" }));
+
+            collected = await CrawlWith(archive);
+
+            Assert.That(_http.Requests, Is.EqualTo(new[] { ForumUrl, ArchiveUrl }));
+            Assert.That(Tags(collected[ArchiveTier]), Does.Contain("C1"));
+        }
+
+        [TestCase("deleted")]
+        [TestCase("merged")]
+        [TestCase("in a forum that is not crawled")]
+        public async Task ThreadThatLeftTheCrawledForums_DropsOut(string how)
+        {
+            var archive = await CrawlBeforeThreadCLeaves();
+            if (how == "deleted")
+            {
+                _http.Status(_c.Url, System.Net.HttpStatusCode.NotFound);
+            }
+            else
+            {
+                _http.Html(_c.Url, how == "merged" ? SmogonHtml.ThreadPage(_b, 1) : SmogonHtml.ThreadPage(_c, 1, forumPath: "/forums/forums/elsewhere.999/"));
+            }
+
+            var collected = await CrawlWith(archive);
+
+            Assert.That(_http.Requests, Is.EqualTo(new[] { ForumUrl, ArchiveUrl, _c.Url }));
+            Assert.That(Tags(collected.Values.SelectMany(teams => teams)), Does.Not.Contain("C1"));
+            await CrawlWith(archive, new CollectorOptions { CacheKeys = CacheKeys() });
+            Assert.That(_http.Requests, Is.EqualTo(new[] { ForumUrl, ArchiveUrl }), "it is not looked for again");
+        }
+
+        [TestCase("a server error")]
+        [TestCase("no breadcrumbs")]
+        public async Task MovedThread_WhosePageCannotBeRead_StaysUntilItIsFound(string why)
+        {
+            var archive = await CrawlBeforeThreadCLeaves();
+            if (why == "a server error")
+            {
+                _http.Status(_c.Url, System.Net.HttpStatusCode.InternalServerError);
+            }
+            else
+            {
+                _http.Html(_c.Url, SmogonHtml.ThreadPage(_c, 1).Replace("p-breadcrumbs", "breadcrumbs"));
+            }
+            Assert.That(Tags((await CrawlWith(archive))[Tier]), Does.Contain("C1"));
+
+            archive.Threads.Add(_c);
+            var collected = await CrawlWith(archive);
+
+            Assert.That(Tags(collected[Tier]), Does.Not.Contain("C1"));
+            Assert.That(Tags(collected[ArchiveTier]), Does.Contain("C1"));
+        }
+
+        [Test]
+        public async Task ThreadThatNoForumLists_IsFoundAgain()
+        {
+            // As the runs until 3.2.2 left a moved thread
+            var archive = await CrawlBeforeThreadCLeaves();
+            archive.Threads.Add(_c);
+            var store = new CrawlStateStore(_cache);
+            var forum = store.GetForum(ForumUrl)!;
+            forum.Threads.Remove(_c.Id);
+            store.SetForum(ForumUrl, forum);
+
+            var collected = await CrawlWith(archive, new CollectorOptions { CacheKeys = CacheKeys() });
+
+            Assert.That(_http.Requests, Is.EqualTo(new[] { ForumUrl, ArchiveUrl, _c.Url }));
+            Assert.That(Tags(collected[ArchiveTier]), Does.Contain("C1"));
+            Assert.That(store.FindUnlistedThreads(CacheKeys()), Is.Empty);
+        }
+
+        private List<string> CacheKeys() =>
+            [.. new[] { ForumUrl, ArchiveUrl }.Select(url => "stc:v3:forum:" + url), .. Enumerable.Range(1, 99).Select(id => "stc:v3:thread:" + id), "stc:v3:paste:x"];
+
+        [Test]
+        public async Task MovedThread_BetweenRegularAndRmtForums_IsCollectedOnce_WithItsPrefix()
+        {
+            // The two kinds of forums are collected one after the other.
+            var archive = await CrawlBeforeThreadCLeaves();
+            archive.Threads.Add(_c);
+            _c.Prefix = "SV UU";
+
+            async Task<(string[] Regular, IDictionary<string, ICollection<Team>> Rmt)> CrawlBoth()
+            {
+                _forum.Publish(_http);
+                archive.Publish(_http);
+                var collector = new TeamCollector(_cache, new CollectorOptions { UseSearch = false, HttpClient = new HttpClient(_http) });
+                var regular = await collector.Collect(new Dictionary<string, string> { [Tier] = ForumUrl }, false);
+                return (Tags(regular[Tier]), await collector.Collect(new Dictionary<string, string> { ["RMT"] = ArchiveUrl }, true));
+            }
+
+            var (regular, rmt) = await CrawlBoth();
+            Assert.That(regular, Is.EqualTo(new[] { "A1", "B1", "B2" }));
+            Assert.That(Tags(rmt["SV UU"]), Is.EqualTo(new[] { "C1" }));
+
+            // And back, when the regular forums are done already
+            archive.Threads.Clear();
+            archive.AddThread(97).AddPage(new FakePost(970, Old.AddDays(97), "Z97"));
+            _forum.ThreadsPerPage = 2;
+            _forum.AddThread(5).AddPage(new FakePost(51, Old.AddHours(6), "E1"));
+            _forum.Threads.Add(_c);
+            (regular, rmt) = await CrawlBoth();
+            Assert.That(regular, Does.Contain("E1").And.Not.Contain("C1"));
+            Assert.That(Tags(rmt[Tier]), Is.EqualTo(new[] { "C1" }));
+        }
+
         [Test]
         public async Task RmtForum_GroupsTeamsByThreadPrefix()
         {
