@@ -86,6 +86,21 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(teams.Select(team => team.Split('\n')[0]), Is.EqualTo(new[] { "MonAx1 @ Leftovers", "MonBx1 @ Leftovers" }));
         }
 
+        [Test]
+        public async Task HtmlInASpoiler_IsNotPartOfTheTeam()
+        {
+            const string Link = "<a href=\"https://www.youtube.com/watch?v=1\" target=\"_blank\" class=\"link\" rel=\"nofollow ugc noopener\">";
+            const string Image = "<lightbox-image class=\"bbImageWrapper \" title=\"a.png\"><img src=\"a.png\" class=\"bbImage\" style=\"\" width=\"\" height=\"\" /></lightbox-image>";
+            var plain = SmogonHtml.TeamText("A", "<br />");
+            // As in posts 11114236 and 8545194: names in links and bold, a picture above a Pokémon
+            var text = plain.Replace("MonAx1 @", Link + Image + "</a><b>MonAx1</b> @").Replace("MonAx2 @", Link + "MonAx2</a> @")
+                .Replace("MonAx3 @ Leftovers", Image + "<br />\n<b>MonAx3 @ Leftovers").Replace("MonAx4", "<3 (MonAx4)".Replace("<", "&lt;"));
+
+            var teams = await ReadPost("<details><summary title=\"Click to reveal or hide spoiler\">Title</summary><div>" + text + "</div></details>\n");
+
+            Assert.That(teams.Single().TrimEnd(), Is.EqualTo(plain.Replace("<br />", "").Replace("MonAx4", "&lt;3 (MonAx4)").TrimEnd()));
+        }
+
         private static async Task<List<string>> ReadPost(string text)
         {
             var thread = new FakeThread(1).AddPage(new FakePost(11, new DateTime(2026, 12, 14), Text: text));

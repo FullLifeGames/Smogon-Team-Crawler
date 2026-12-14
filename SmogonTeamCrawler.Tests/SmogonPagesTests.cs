@@ -29,6 +29,16 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(SmogonPages.GetNodeId(html), Is.EqualTo(726));
         }
 
+        [TestCase("2026-11-26")]
+        [TestCase("2026-12-14")]
+        public void GetThreadPlace(string loaded)
+        {
+            var html = loaded == "2026-11-26" ? SavedPages.ThreadPage : SavedPages.ThreadPage2026_12_14;
+
+            Assert.That(SmogonPages.GetThreadPlace(html), Is.EqualTo((3732930L, "Projects", "https://www.smogon.com/forums/forums/national-dex-ubers.857/")));
+            Assert.That(SmogonPages.GetThreadPlace(html.Replace("p-breadcrumbs", "breadcrumbs")), Is.Null);
+        }
+
         [TestCase("<h4 class=\"message-name\">")]
         [TestCase("Tester")] // the name in it
         [TestCase("id=\"js-post-")]

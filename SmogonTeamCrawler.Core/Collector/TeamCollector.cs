@@ -29,10 +29,10 @@ namespace SmogonTeamCrawler.Core.Collector
 
         /// <summary>
         /// The version of the page parser, stored with each page. 1: teams typed into posts. 2: lists of sets to choose
-        /// from are no teams. 3: every different paste of a post. Pages an older parser read are read again where this one
-        /// finds other teams (<see cref="IsReadAgain"/>).
+        /// from are no teams. 3: every different paste of a post. 4: no HTML in the teams of spoilers and quotes. Pages an older
+        /// parser read are read again where this one finds other teams (<see cref="IsReadAgain"/>).
         /// </summary>
-        public const int ParserVersion = 3;
+        public const int ParserVersion = 4;
 
         /// <summary>From this day on (UTC), Smogon's pages are minified: version 2 read only the first of several links side by side.</summary>
         private static readonly DateTime FirstMinifiedPages = new(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
@@ -49,6 +49,9 @@ namespace SmogonTeamCrawler.Core.Collector
         /// </summary>
         private const int MaxPagesWaitingForPastes = 25;
 
+        /// <summary>A run looks for at most this many threads that dropped out of a listing; the others stay until a later run.</summary>
+        private const int MaxThreadsLookedFor = 50;
+
         private readonly CrawlStateStore _store;
         private readonly CollectorOptions _options;
         private readonly HttpClient _httpClient;
@@ -56,6 +59,11 @@ namespace SmogonTeamCrawler.Core.Collector
         private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _pastesInFlight = new();
         private readonly Lazy<Task<ShowdownNames>> _showdownNames;
         private readonly PostSearch _postSearch;
+        /// <summary>The forums collected so far, with the parameters they were collected with.</summary>
+        private readonly Dictionary<string, (string Tier, bool PrefixUsage)> _collectedForums = [];
+        /// <summary>Threads with teams that no listing shows any more, with the forum that listed them last (<see cref="FindUnlistedThreadsAsync"/>).</summary>
+        private readonly Dictionary<long, string> _unlistedThreads;
+        private int _threadsLookedFor;
         private int _failedThreadPagesInARow;
         private bool _searchUnavailable;
 
@@ -74,6 +82,7 @@ namespace SmogonTeamCrawler.Core.Collector
             _httpClient = _options.HttpClient ?? Common.HttpClient;
             _showdownNames = new Lazy<Task<ShowdownNames>>(() => ShowdownNames.LoadAsync(_httpClient));
             _postSearch = new PostSearch(GetPageAsync);
+            _unlistedThreads = _store.FindUnlistedThreads(_options.CacheKeys);
         }
 
         public async Task<IDictionary<string, ICollection<Team>>> Collect(IDictionary<string, string> tierToLinks, bool prefixUsage)
@@ -86,11 +95,15 @@ namespace SmogonTeamCrawler.Core.Collector
             {
                 await CollectFromForumAsync(collectedTeams, kv.Key, kv.Value, prefixUsage, sinceLastRuns).ConfigureAwait(false);
             }
+            await FindUnlistedThreadsAsync(collectedTeams).ConfigureAwait(false);
             return collectedTeams;
         }
 
-        public Task CollectFromForum(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage) =>
-            CollectFromForumAsync(collectedTeams, tier, url, prefixUsage, sinceLastRuns: null);
+        public async Task CollectFromForum(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage)
+        {
+            await CollectFromForumAsync(collectedTeams, tier, url, prefixUsage, sinceLastRuns: null).ConfigureAwait(false);
+            await FindUnlistedThreadsAsync(collectedTeams).ConfigureAwait(false);
+        }
 
         private async Task CollectFromForumAsync(IDictionary<string, ICollection<Team>> collectedTeams, string tier, string url, bool prefixUsage, ForumSearch? sinceLastRuns)
         {
@@ -137,6 +150,7 @@ namespace SmogonTeamCrawler.Core.Collector
                 summary += $", {reread} thread(s) read again by the new parser";
             }
 
+            _collectedForums[url] = (tier, prefixUsage);
             var teamCount = 0;
             foreach (var (threadId, entry) in forum.Threads.ToList())
             {
@@ -151,21 +165,12 @@ namespace SmogonTeamCrawler.Core.Collector
                     forum.Threads.Remove(threadId);
                     continue;
                 }
-
-                var identifier = prefixUsage ? entry.Prefix : tier;
-                if (!collectedTeams.TryGetValue(identifier, out var teams))
+                if (_unlistedThreads.TryGetValue(threadId, out var lastForumUrl) && lastForumUrl == url)
                 {
-                    teams = new List<Team>();
-                    collectedTeams.Add(identifier, teams);
+                    // Its teams follow once it was looked for
+                    continue;
                 }
-                foreach (var page in state.Pages.OrderBy(kv => kv.Key))
-                {
-                    foreach (var team in page.Value.Teams)
-                    {
-                        teams.Add(team);
-                        teamCount++;
-                    }
-                }
+                teamCount += AddTeams(collectedTeams, prefixUsage ? entry.Prefix : tier, state);
             }
 
             forum.Complete = true;
@@ -174,6 +179,88 @@ namespace SmogonTeamCrawler.Core.Collector
             _store.SetForum(url, forum);
 
             Console.WriteLine($"{tier}: {summary}, {forum.Threads.Count} thread(s) known, {teamCount} team(s)");
+        }
+
+        /// <summary>Adds the teams of a thread; returns their number.</summary>
+        private static int AddTeams(IDictionary<string, ICollection<Team>> collectedTeams, string identifier, ThreadCrawlState thread)
+        {
+            if (!collectedTeams.TryGetValue(identifier, out var teams))
+            {
+                teams = new List<Team>();
+                collectedTeams.Add(identifier, teams);
+            }
+            var before = teams.Count;
+            foreach (var team in thread.Pages.OrderBy(kv => kv.Key).SelectMany(kv => kv.Value.Teams))
+            {
+                teams.Add(team);
+            }
+            return teams.Count - before;
+        }
+
+        /// <summary>
+        /// Reads where the threads with teams are that no listing shows any more, and adds their teams. A moved thread keeps
+        /// its date, so a walk of its new forum can stop before it; its page names that forum, which lists it from then on.
+        /// Until its page was read, a thread stays in its old forum. Deleted and merged threads, and those in a forum that is
+        /// not crawled, drop out.
+        /// </summary>
+        private async Task FindUnlistedThreadsAsync(IDictionary<string, ICollection<Team>> collectedTeams)
+        {
+            foreach (var (threadId, oldForumUrl) in _unlistedThreads.OrderBy(kv => kv.Key).ToList())
+            {
+                _unlistedThreads.Remove(threadId);
+                var thread = _store.GetThread(threadId)!;
+                if (thread.ForumUrl != oldForumUrl)
+                {
+                    // The listing of another forum showed it in this run
+                    continue;
+                }
+                if (_threadsLookedFor < MaxThreadsLookedFor)
+                {
+                    _threadsLookedFor++;
+                    await LookForThreadAsync(threadId, thread).ConfigureAwait(false);
+                }
+                if (_collectedForums.TryGetValue(thread.ForumUrl, out var forum) && _store.GetForum(thread.ForumUrl)!.Threads.TryGetValue(threadId, out var entry))
+                {
+                    AddTeams(collectedTeams, forum.PrefixUsage ? entry.Prefix : forum.Tier, thread);
+                }
+            }
+        }
+
+        /// <summary>Puts a thread into the list of the forum its page names. If the page cannot be read, nothing changes.</summary>
+        private async Task LookForThreadAsync(long threadId, ThreadCrawlState thread)
+        {
+            var (site, failure) = await GetThreadPageAsync(thread.Url).ConfigureAwait(false);
+            if (failure == ThreadUpdate.Failed)
+            {
+                return;
+            }
+            var place = site != null ? SmogonPages.GetThreadPlace(site) : null;
+            if (site != null && place == null)
+            {
+                Console.WriteLine($"{thread.Url} does not name its forum; it is looked for again next run");
+                return;
+            }
+
+            var oldForumUrl = thread.ForumUrl;
+            // A merged thread leads to the one that has its posts now.
+            var newForumUrl = place?.ThreadId == threadId ? place.Value.ForumUrl : null;
+            if (newForumUrl != oldForumUrl && _store.GetForum(oldForumUrl) is { } oldForum && oldForum.Threads.Remove(threadId))
+            {
+                _store.SetForum(oldForumUrl, oldForum);
+            }
+            if (newForumUrl != null && _store.GetForum(newForumUrl) is { } newForum)
+            {
+                newForum.Threads[threadId] = new ForumThreadEntry { Url = thread.Url, Prefix = place!.Value.Prefix };
+                _store.SetForum(newForumUrl, newForum);
+                thread.ForumUrl = newForumUrl;
+                Console.WriteLine($"{thread.Url} left the listing of {oldForumUrl} and is in {newForumUrl}");
+            }
+            else
+            {
+                thread.Gone = true;
+                Console.WriteLine($"{thread.Url} left the listing of {oldForumUrl} and is gone{(newForumUrl != null ? ": " + newForumUrl + " is not crawled" : "")}");
+            }
+            _store.SetThread(threadId, thread);
         }
 
         private enum Discovery
@@ -497,11 +584,18 @@ namespace SmogonTeamCrawler.Core.Collector
 
             if (walkedAllPages)
             {
-                // Threads missing from a complete listing were deleted or moved away.
+                // Threads missing from a complete listing were deleted or moved away. Those with teams are looked for first.
                 foreach (var threadId in forum.Threads.Keys.Where(id => !seen.Contains(id)).ToList())
                 {
-                    forum.Threads.Remove(threadId);
                     forum.RetryThreads.Remove(threadId);
+                    if (_store.GetThread(threadId) is { HasTeams: true } thread && thread.ForumUrl == url)
+                    {
+                        _unlistedThreads[threadId] = url;
+                    }
+                    else
+                    {
+                        forum.Threads.Remove(threadId);
+                    }
                 }
             }
 
@@ -597,10 +691,13 @@ namespace SmogonTeamCrawler.Core.Collector
         /// <item>Version 1 took lists of sets for teams: its pages with teams.</item>
         /// <item>Version 2 missed linked pastes on minified pages (<see cref="FirstMinifiedPages"/>): those with teams, as it
         /// read the first link.</item>
+        /// <item>All before version 4 left HTML in the teams of spoilers: the pages with a team that is not whole without it
+        /// (<see cref="IsBroken"/>).</item>
         /// </list>
         /// </summary>
         internal static bool IsReadAgain(PageCrawlState page, string forumUrl) => page.ParserVersion switch
         {
+            < 4 when page.Teams.Any(team => IsBroken(team.TeamString)) => true,
             0 => page.Teams.Count == 0 && (page.NewestPostDate.Year <= LastYearOfTypedTeams || TeamForumRegex().IsMatch(forumUrl)),
             1 => page.Teams.Count > 0,
             2 => page.Teams.Count > 0 && page.FetchedAt >= FirstMinifiedPages,
@@ -609,6 +706,52 @@ namespace SmogonTeamCrawler.Core.Collector
 
         [GeneratedRegex(@"/forums/[^/]*(team|rmt|rate-my|showcase)[^/]*/$", RegexOptions.IgnoreCase)]
         private static partial Regex TeamForumRegex();
+
+        /// <summary>
+        /// Whether a team of a parser before version 4 needs its page: lines that started with HTML were skipped, often the name
+        /// of a Pokémon. A team that started with HTML can have the text of the post before it, and is then left out of the output.
+        /// </summary>
+        private static bool IsBroken(string team)
+        {
+            var text = RemoveStoredHtml(team);
+            return BrokenTeamRegex().IsMatch(text) || (HtmlStartRegex().IsMatch(team) && LongLineRegex().IsMatch(text));
+        }
+
+        // A Pokémon that starts with its ability or spread, or the rest of a tag
+        [GeneratedRegex(@"(?:^|\n[ \t]*\n)\s*(?:Ability|EVs|Level|Shiny|Tera Type): |=""[^""\n]*""[^\n]*>")]
+        private static partial Regex BrokenTeamRegex();
+
+        [GeneratedRegex(@"^\s*(?:<[a-z]|[a-z-]+="")")]
+        private static partial Regex HtmlStartRegex();
+
+        // Transformer.TeamTransformer leaves out teams with such a line
+        [GeneratedRegex(@"[^\n]{62}")]
+        private static partial Regex LongLineRegex();
+
+        // Until 2026-12-13, the tag of an image had a line per attribute. Only the first one went with the skipped lines.
+        [GeneratedRegex(@"^[ \t]*(?:(?:[a-z-]+=""[^""\n]*""[ \t]*)+/?>?|/?>)[ \t]*\n", RegexOptions.Multiline)]
+        private static partial Regex AttributeLineRegex();
+
+        /// <summary>
+        /// Takes the HTML out of the teams that parsers before version 4 left in them, which saves reading most of their pages
+        /// again. Returns whether there was any.
+        /// </summary>
+        private static bool RemoveStoredHtml(IEnumerable<PageCrawlState> pages)
+        {
+            var found = false;
+            foreach (var team in pages.Where(page => page.ParserVersion < 4).SelectMany(page => page.Teams))
+            {
+                var text = RemoveStoredHtml(team.TeamString);
+                if (text != team.TeamString)
+                {
+                    team.TeamString = text;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private static string RemoveStoredHtml(string team) => AttributeLineRegex().Replace(RemoveHtml(team), "");
 
         /// <summary>
         /// Reads the pages again that an older parser read and this one may find other teams on (<see cref="IsReadAgain"/>).
@@ -632,6 +775,10 @@ namespace SmogonTeamCrawler.Core.Collector
                         .Select(kv => kv.Key)
                         .Order()
                         .ToList();
+                    if (RemoveStoredHtml(state.Pages.Where(kv => !pages.Contains(kv.Key)).Select(kv => kv.Value)))
+                    {
+                        _store.SetThread(threadId, state);
+                    }
                     if (pages.Count == 0)
                     {
                         continue;
@@ -643,6 +790,7 @@ namespace SmogonTeamCrawler.Core.Collector
                     if (read.Result == ThreadUpdate.Gone)
                     {
                         // Nothing to find any more
+                        RemoveStoredHtml(state.Pages.Values);
                         pages.ForEach(page => state.Pages[page].ParserVersion = ParserVersion);
                         _store.SetThread(threadId, state);
                     }
@@ -1135,8 +1283,8 @@ namespace SmogonTeamCrawler.Core.Collector
                 var marker = line.Contains("</summary><div>") ? "</summary><div>" : "<div class=\"bbCodeBlock-content\">";
                 // The last one of nested spoilers. A sprite above the first Pokémon is in the same line.
                 var blockStart = line.LastIndexOf(marker) + marker.Length;
-                var temp = SpriteRegex().Replace(line[blockStart..], "").Trim();
-                if (temp != "<br />" && temp != "")
+                var temp = RemoveHtml(line[blockStart..]).TrimStart();
+                if (temp != "")
                 {
                     if (lineDataHandler.BlockTextBuilder == null)
                         lineDataHandler.BlockTextBuilder = new StringBuilder();
@@ -1149,21 +1297,23 @@ namespace SmogonTeamCrawler.Core.Collector
                 if (line.Contains("</details>"))
                 {
                     // Its last line: "- Scald</div></details>"
-                    (lineDataHandler.BlockTextBuilder ??= new StringBuilder()).Append(line[..line.IndexOf("</details>")]).Append('\n');
+                    (lineDataHandler.BlockTextBuilder ??= new StringBuilder()).Append(RemoveHtml(line[..line.IndexOf("</details>")])).Append('\n');
                 }
-                var blockTextStr = lineDataHandler.BlockTextBuilder?.ToString() ?? "";
-                blockTextStr = blockTextStr.Replace("\t", "").Replace("<br />", "").Replace("</div>", "");
+                var blockTextStr = (lineDataHandler.BlockTextBuilder?.ToString() ?? "").Replace("\t", "");
                 if (IsTeam(blockTextStr))
                 {
                     currentTeams.Add(blockTextStr);
                 }
                 lineDataHandler.BlockTextBuilder?.Clear();
             }
-            else if (lineDataHandler.BlockStarted && (!line.Trim().StartsWith("<") || line.StartsWith("<br />")) && !line.Contains(" -- "))
+            else if (lineDataHandler.BlockStarted && !line.Contains(" -- "))
             {
-                if (lineDataHandler.BlockTextBuilder == null)
-                    lineDataHandler.BlockTextBuilder = new StringBuilder();
-                lineDataHandler.BlockTextBuilder.Append(line).Append('\n');
+                var temp = RemoveHtml(line);
+                // Empty lines separate the Pokémon; a line with nothing but a sprite or an image is none of them.
+                if (temp.Trim() != "" || !line.Trim().StartsWith("<") || line.StartsWith("<br />"))
+                {
+                    (lineDataHandler.BlockTextBuilder ??= new StringBuilder()).Append(temp).Append('\n');
+                }
             }
             lineDataHandler.LastLine = line;
         }
@@ -1184,8 +1334,11 @@ namespace SmogonTeamCrawler.Core.Collector
         [GeneratedRegex(@"(?:pokepast\.es|pastebin\.com|hastebin\.com)/[^ ""<]+")]
         private static partial Regex PasteLinkRegex();
 
-        [GeneratedRegex(@"<(span|mini-sprite) class='smilie\b[^>]*>.*?</\1>")]
-        private static partial Regex SpriteRegex();
+        // A sprite goes with its name (":garchomp:"). A nickname can start like a tag: "<3 (Heatran)".
+        [GeneratedRegex(@"<(span|mini-sprite) class='smilie\b[^>]*>.*?</\1>|</?[a-z][^>]*>", RegexOptions.Singleline)]
+        private static partial Regex HtmlRegex();
+
+        private static string RemoveHtml(string text) => HtmlRegex().Replace(text, "");
 
         /// <summary>The team of a paste link (without "https://"), null if it has none.</summary>
         private async Task<string?> GetPastedTeamAsync(string link)

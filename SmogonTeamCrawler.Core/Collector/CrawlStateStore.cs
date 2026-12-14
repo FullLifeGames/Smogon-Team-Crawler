@@ -3,6 +3,8 @@ using Newtonsoft.Json;
 using SmogonTeamCrawler.Core.Data;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +17,8 @@ namespace SmogonTeamCrawler.Core.Collector
     internal class CrawlStateStore
     {
         private const string KeyPrefix = "stc:v3:";
+        private const string ForumKeyPrefix = KeyPrefix + "forum:";
+        private const string ThreadKeyPrefix = KeyPrefix + "thread:";
 
         private readonly IDistributedCache _cache;
 
@@ -23,13 +27,38 @@ namespace SmogonTeamCrawler.Core.Collector
             _cache = cache;
         }
 
-        public ForumCrawlState? GetForum(string forumUrl) => Get<ForumCrawlState>(KeyPrefix + "forum:" + forumUrl);
+        public ForumCrawlState? GetForum(string forumUrl) => Get<ForumCrawlState>(ForumKeyPrefix + forumUrl);
 
-        public void SetForum(string forumUrl, ForumCrawlState state) => Set(KeyPrefix + "forum:" + forumUrl, state);
+        public void SetForum(string forumUrl, ForumCrawlState state) => Set(ForumKeyPrefix + forumUrl, state);
 
-        public ThreadCrawlState? GetThread(long threadId) => Get<ThreadCrawlState>(KeyPrefix + "thread:" + threadId);
+        public ThreadCrawlState? GetThread(long threadId) => Get<ThreadCrawlState>(ThreadKeyPrefix + threadId);
 
-        public void SetThread(long threadId, ThreadCrawlState state) => Set(KeyPrefix + "thread:" + threadId, state);
+        public void SetThread(long threadId, ThreadCrawlState state) => Set(ThreadKeyPrefix + threadId, state);
+
+        /// <summary>
+        /// The stored threads with teams that no stored forum lists, with the forum that listed them last; without those known
+        /// to be gone. <paramref name="keys"/> are the keys of the cache, those of other entries are skipped.
+        /// </summary>
+        public Dictionary<long, string> FindUnlistedThreads(IEnumerable<string> keys)
+        {
+            var listed = new HashSet<long>();
+            var threads = new HashSet<long>();
+            foreach (var key in keys)
+            {
+                if (key.StartsWith(ForumKeyPrefix, StringComparison.Ordinal))
+                {
+                    listed.UnionWith(GetForum(key[ForumKeyPrefix.Length..])?.Threads.Keys.AsEnumerable() ?? []);
+                }
+                else if (key.StartsWith(ThreadKeyPrefix, StringComparison.Ordinal) && long.TryParse(key[ThreadKeyPrefix.Length..], out var threadId))
+                {
+                    threads.Add(threadId);
+                }
+            }
+            return threads.Except(listed)
+                .Select(threadId => (Id: threadId, State: GetThread(threadId)))
+                .Where(thread => thread.State is { HasTeams: true, Gone: false })
+                .ToDictionary(thread => thread.Id, thread => thread.State!.ForumUrl);
+        }
 
         /// <summary>Team text of a paste, "" if the paste holds no team, null if it was never fetched.</summary>
         public string? GetPaste(string pasteUrl) => GetString(KeyPrefix + "paste:" + pasteUrl);
