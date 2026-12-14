@@ -808,6 +808,33 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
         }
 
+        /// <summary>The first lines of a stored team, as parsers before version 4 left them, and what becomes of them.</summary>
+        [TestCase("<span class='smilie smilie--sprite' style='width:40px'>:mon:</span> {0}", false, TestName = "A sprite before the team")]
+        [TestCase("<b><a href=\"https://pokepast.es/1\" class=\"link\">{0}</a></b>", false, TestName = "Bold text and a link")]
+        [TestCase("\ndata-src=\"a.png\"\ndata-single-image=\"1\"\n>\ndata-url=\"a.png\"\nwidth=\"4\" height=\"3\" loading=\"lazy\" />\n{0}", false, TestName = "The rest of an image")]
+        [TestCase("<b>Title</b>\n\n", true, TestName = "A Pokémon without its name")]
+        [TestCase("<b>Title</b>\nThis is the text of the post before the spoiler, which is longer than a line of a team.\n{0}", true, TestName = "The text of the post")]
+        public async Task HtmlInAStoredTeam_IsTakenOut_AndItsPageOnlyReadAgainIfTheTeamIsNotWhole(string stored, bool isReadAgain)
+        {
+            await Crawl();
+            const string Name = "MonD1x1 @ Leftovers";
+            var text = SmogonHtml.TeamText("D1", "");
+            var store = new CrawlStateStore(_cache);
+            var state = store.GetThread(_d.Id)!;
+            state.Pages[1].ParserVersion = 0;
+            state.Pages[1].Teams.Add(new Team(stored.Replace("{0}", Name) + text[Name.Length..], 0, Old, _d.Url + "page-1#post-41", "Someone", ""));
+            store.SetThread(_d.Id, state);
+            _d.Pages[0][0] = _d.Pages[0][0] with { TeamTag = "D1" };
+
+            for (var run = 1; run <= 2; run++)
+            {
+                var teams = await Crawl();
+
+                Assert.That(_http.Requests, Is.EqualTo(isReadAgain && run == 1 ? new[] { ForumUrl, _d.Url } : [ForumUrl]), "run " + run);
+                Assert.That(teams.Single(team => team.URL.StartsWith(_d.Url)).TeamString.Trim(), Is.EqualTo(text.Trim()));
+            }
+        }
+
         [TestCase(0, false, 2016, ForumUrl, ExpectedResult = true, TestName = "Version 0, no teams, 2016")]
         [TestCase(0, false, 2017, ForumUrl, ExpectedResult = false, TestName = "Version 0, no teams, 2017")]
         [TestCase(0, false, 2024, "https://www.smogon.com/forums/forums/sv-ou-teams.748/", ExpectedResult = true, TestName = "Version 0, no teams, a tier's teams")]
