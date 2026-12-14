@@ -603,10 +603,6 @@ namespace SmogonTeamCrawler.Core.Collector
         [GeneratedRegex(@"/forums/[^/]*(team|rmt|rate-my|showcase)[^/]*/$", RegexOptions.IgnoreCase)]
         private static partial Regex TeamForumRegex();
 
-        /// <summary>A post's ID on its article tag: id="js-post-8792182"; until 2026-11-23 also data-content="post-8792182".</summary>
-        [GeneratedRegex("id=\"js-post-(\\d+)\"")]
-        private static partial Regex PostIdRegex();
-
         /// <summary>
         /// Reads the pages again that an older parser read and this one may find other teams on (<see cref="IsReadAgain"/>).
         /// Pages that cannot be read now are tried again next run. Returns the number of threads read.
@@ -806,7 +802,8 @@ namespace SmogonTeamCrawler.Core.Collector
             }
             try
             {
-                SmogonPages.EnsureThreadPage(site, pageUrl);
+                // A page that cannot be read in full is skipped and its stored teams are kept.
+                SmogonPages.ReadPosts(site, pageUrl);
                 _failedThreadPagesInARow = 0;
             }
             catch (UnexpectedPageException e)
@@ -960,14 +957,13 @@ namespace SmogonTeamCrawler.Core.Collector
                 {
                     var pageUrl = SmogonPages.PageUrl(url, pageCount);
                     var site = await GetPageAsync(pageUrl).ConfigureAwait(false);
-                    SmogonPages.EnsureThreadPage(site, pageUrl);
                     if (pageCount == 1)
                     {
                         pages = SmogonPages.GetNumberOfPages(site);
                     }
 
-                    var lineDataHandler = await ParsePageAsync(url, pageCount, site, prefix, collectedTeams).ConfigureAwait(false);
-                    latestPost = lineDataHandler.PostDate;
+                    var posts = await ParsePageAsync(url, pageCount, site, prefix, collectedTeams).ConfigureAwait(false);
+                    latestPost = posts[^1].Date;
                 }
             }
             catch (HttpRequestException e)
@@ -987,177 +983,130 @@ namespace SmogonTeamCrawler.Core.Collector
         internal async Task<PageCrawlState> AnalyzePageAsync(string url, int pageCount, string site, string? prefix, DateTime fetchedAt)
         {
             var teams = new List<Team>();
-            var lineDataHandler = await ParsePageAsync(url, pageCount, site, prefix, teams).ConfigureAwait(false);
+            var posts = await ParsePageAsync(url, pageCount, site, prefix, teams).ConfigureAwait(false);
             return new PageCrawlState
             {
                 Teams = teams,
-                NewestPostDate = lineDataHandler.NewestPostDate,
+                NewestPostDate = posts.Max(post => post.Date),
                 FetchedAt = fetchedAt,
                 ParserVersion = ParserVersion,
             };
         }
 
-        private async Task<LineDataHandler> ParsePageAsync(string url, int pageCount, string site, string? prefix, ICollection<Team> collectedTeams)
+        /// <summary>Adds the teams of a page's posts; returns the posts.</summary>
+        private async Task<IReadOnlyList<ThreadPost>> ParsePageAsync(string url, int pageCount, string site, string? prefix, ICollection<Team> collectedTeams)
         {
-            var lineDataHandler = new LineDataHandler();
-            var currentTeams = new List<string>();
-            foreach (var line in site.Split('\n'))
+            var posts = SmogonPages.ReadPosts(site, SmogonPages.PageUrl(url, pageCount));
+            foreach (var post in posts)
             {
-                await HandleLine(url, collectedTeams, pageCount, currentTeams, line, prefix, lineDataHandler).ConfigureAwait(false);
+                var postUrl = url + "page-" + pageCount + "#post-" + post.Id;
+                foreach (var team in await FindTeamsAsync(post.Text).ConfigureAwait(false))
+                {
+                    AddTeam(team, post, postUrl, prefix, collectedTeams);
+                }
             }
-            if (lineDataHandler.UnreadablePost != null)
-            {
-                // Stored, the page would replace its teams: on 2026-11-26 ten pages lost the authors and dates of 133 teams.
-                throw new UnexpectedPageException(SmogonPages.PageUrl(url, pageCount), $"the author, the date or the likes of {lineDataHandler.UnreadablePost}, a post with a team, could not be read");
-            }
-            return lineDataHandler;
+            return posts;
         }
 
         private Task<string> GetPageAsync(string url) => _httpClient.GetStringAsync(url);
 
-        private async Task HandleLine(string url, ICollection<Team> collectedTeams, int pageCount, ICollection<string> currentTeams, string line, string? prefix, LineDataHandler lineDataHandler)
+        /// <summary>The teams in a post's text: pastes, Showdown teams and blocks, or if it has none, teams typed into it.</summary>
+        private async Task<List<string>> FindTeamsAsync(string text)
         {
-            if (!lineDataHandler.PostStarted)
+            var teams = new List<string>();
+            var lineDataHandler = new LineDataHandler();
+            foreach (var line in text.Split('\n'))
             {
-                if (SmogonPages.IsPostStart(line))
+                await HandleLine(teams, line, lineDataHandler).ConfigureAwait(false);
+            }
+            if (teams.Count == 0 && PostTextTeams.MayHaveSets(text))
+            {
+                // Written into the post, as before code blocks and pastes
+                var names = await _showdownNames.Value.ConfigureAwait(false);
+                teams.AddRange(PostTextTeams.Find(text, names));
+            }
+            return teams;
+        }
+
+        /// <summary>Adds a team of a post, or each team of a paste with several ("=== [gen9ou] Title ===").</summary>
+        private static void AddTeam(string team, ThreadPost post, string postUrl, string? prefix, ICollection<Team> collectedTeams)
+        {
+            var tmpTeam = team;
+            var moreTeams = false;
+            while (tmpTeam.Contains("==="))
+            {
+                moreTeams = true;
+                var eqIndex = tmpTeam.IndexOf("===");
+                var teamLine = tmpTeam[(eqIndex + 3)..].TrimStart();
+                if (!teamLine.Contains('\n'))
                 {
-                    lineDataHandler.PostStarted = true;
-                    lineDataHandler.PostDateRead = false;
+                    break;
+                }
+                var newlineIndex = teamLine.IndexOf("\n");
+                teamLine = teamLine[..newlineIndex];
+
+                string? teamTier = null;
+                if (teamLine.Contains('[') && teamLine.Contains(']'))
+                {
+                    var bracketStart = teamLine.IndexOf("[") + 1;
+                    var bracketEnd = teamLine.IndexOf("]");
+                    teamTier = teamLine[bracketStart..bracketEnd];
+                    teamLine = teamLine[(bracketEnd + 1)..];
+                }
+
+                if (!teamLine.Contains("==="))
+                {
+                    break;
+                }
+
+                var teamTitle = teamLine[..teamLine.IndexOf("===")].Trim();
+
+                var fullTempTeam = tmpTeam[(eqIndex + 3)..];
+                var fullNewlineIndex = fullTempTeam.IndexOf("\n");
+                if (fullNewlineIndex != -1)
+                {
+                    fullTempTeam = fullTempTeam[(fullNewlineIndex + 1)..];
+                }
+
+                var endIndex = fullTempTeam.IndexOf("===");
+                if (endIndex != -1)
+                {
+                    fullTempTeam = fullTempTeam[..endIndex];
+                }
+
+                var teamObject = new Team(fullTempTeam, post.Likes, post.Date, postUrl, post.Author, prefix)
+                {
+                    TeamTier = teamTier,
+                    TeamTitle = teamTitle
+                };
+                collectedTeams.Add(teamObject);
+
+                tmpTeam = tmpTeam[(eqIndex + 3)..];
+                var nextNewline = tmpTeam.IndexOf("\n");
+                if (nextNewline != -1)
+                {
+                    tmpTeam = tmpTeam[(nextNewline + 1)..];
+                }
+
+                var nextEq = tmpTeam.IndexOf("===");
+                if (nextEq != -1)
+                {
+                    tmpTeam = tmpTeam[nextEq..];
                 }
             }
-            else if (line.Contains("data-author=\""))
+            if (!moreTeams)
             {
-                lineDataHandler.PostedBy = line[(line.IndexOf("data-author") + 5)..];
-                lineDataHandler.PostedBy = lineDataHandler.PostedBy[(lineDataHandler.PostedBy.IndexOf("\"") + 1)..];
-                lineDataHandler.PostedBy = lineDataHandler.PostedBy[..lineDataHandler.PostedBy.IndexOf("\"")];
-}
-            else if (lineDataHandler.PostedBy.Length == 0 && SmogonPages.GetMessageName(line) is { } name)
-            {
-                // Since 2026-11-26 without data-author: <h4 class="message-name">…<span itemprop="name">Name</span>…</h4>
-                lineDataHandler.PostedBy = name;
+                var teamObject = new Team(team, post.Likes, post.Date, postUrl, post.Author, prefix);
+                collectedTeams.Add(teamObject);
             }
-            else if (PostIdRegex().Match(line) is { Success: true } postId)
-            {
-                lineDataHandler.PostLink = "post-" + postId.Groups[1].Value;
-            }
-            else if (line.StartsWith("\t</article>"))
-            {
-                lineDataHandler.PostStarted = false;
-                if (currentTeams.Count == 0 && lineDataHandler.PostMayHaveSets)
-                {
-                    // Written into the post, as before code blocks and pastes
-                    var names = await _showdownNames.Value.ConfigureAwait(false);
-                    foreach (var typedTeam in PostTextTeams.Find(lineDataHandler.PostHtml.ToString(), names))
-                    {
-                        currentTeams.Add(typedTeam);
-                    }
-                }
-                if (currentTeams.Count > 0)
-                {
-                    var likes = SmogonPages.GetLikes(lineDataHandler.PostHtml.ToString());
-                    lineDataHandler.PostLikes = likes ?? 0;
-                    if (lineDataHandler.PostedBy.Length == 0 || !lineDataHandler.PostDateRead || likes == null)
-                    {
-                        lineDataHandler.UnreadablePost ??= lineDataHandler.PostLink;
-                    }
-                }
-                lineDataHandler.PostHtml.Clear();
-                lineDataHandler.PostMayHaveSets = false;
-                foreach (var team in currentTeams)
-                {
-                    var tmpTeam = team;
-                    var moreTeams = false;
-                    while (tmpTeam.Contains("==="))
-                    {
-                        moreTeams = true;
-                        var eqIndex = tmpTeam.IndexOf("===");
-                        var teamLine = tmpTeam[(eqIndex + 3)..].TrimStart();
-                        if (!teamLine.Contains('\n'))
-                        {
-                            break;
-                        }
-                        var newlineIndex = teamLine.IndexOf("\n");
-                        teamLine = teamLine[..newlineIndex];
+        }
 
-                        string? teamTier = null;
-                        if (teamLine.Contains('[') && teamLine.Contains(']'))
-                        {
-                            var bracketStart = teamLine.IndexOf("[") + 1;
-                            var bracketEnd = teamLine.IndexOf("]");
-                            teamTier = teamLine[bracketStart..bracketEnd];
-                            teamLine = teamLine[(bracketEnd + 1)..];
-                        }
-
-                        if (!teamLine.Contains("==="))
-                        {
-                            break;
-                        }
-
-                        var teamTitle = teamLine[..teamLine.IndexOf("===")].Trim();
-
-                        var fullTempTeam = tmpTeam[(eqIndex + 3)..];
-                        var fullNewlineIndex = fullTempTeam.IndexOf("\n");
-                        if (fullNewlineIndex != -1)
-                        {
-                            fullTempTeam = fullTempTeam[(fullNewlineIndex + 1)..];
-                        }
-
-                        var endIndex = fullTempTeam.IndexOf("===");
-                        if (endIndex != -1)
-                        {
-                            fullTempTeam = fullTempTeam[..endIndex];
-                        }
-
-                        var teamObject = new Team(fullTempTeam, lineDataHandler.PostLikes, lineDataHandler.PostDate, url + "page-" + pageCount + "#" + lineDataHandler.PostLink, lineDataHandler.PostedBy, prefix)
-                        {
-                            TeamTier = teamTier,
-                            TeamTitle = teamTitle
-                        };
-                        collectedTeams.Add(teamObject);
-
-                        tmpTeam = tmpTeam[(eqIndex + 3)..];
-                        var nextNewline = tmpTeam.IndexOf("\n");
-                        if (nextNewline != -1)
-                        {
-                            tmpTeam = tmpTeam[(nextNewline + 1)..];
-                        }
-
-                        var nextEq = tmpTeam.IndexOf("===");
-                        if (nextEq != -1)
-                        {
-                            tmpTeam = tmpTeam[nextEq..];
-                        }
-                    }
-                    if (!moreTeams)
-                    {
-                        var teamObject = new Team(team, lineDataHandler.PostLikes, lineDataHandler.PostDate, url + "page-" + pageCount + "#" + lineDataHandler.PostLink, lineDataHandler.PostedBy, prefix);
-                        collectedTeams.Add(teamObject);
-                    }
-                }
-                currentTeams.Clear();
-                lineDataHandler.PostLikes = 0;
-                lineDataHandler.BlockText = "";
-                lineDataHandler.PostedBy = "";
-            }
-            else if (line.Contains("<header class=\"message-attribution message-attribution--split\">"))
-            {
-                lineDataHandler.TimerHeader = true;
-            }
-            else if (lineDataHandler.TimerHeader && SmogonPages.GetFirstTimestamp(line) is long timestamp)
-            {
-                lineDataHandler.PostDate = SmogonPages.ToDisplayTime(timestamp);
-                lineDataHandler.PostDateRead = true;
-                if (lineDataHandler.PostDate > lineDataHandler.NewestPostDate)
-                {
-                    lineDataHandler.NewestPostDate = lineDataHandler.PostDate;
-                }
-                lineDataHandler.TimerHeader = false;
-            }
-            else if (line.Contains("<div class=\"bbCodeBlock-content\">") || (line.Contains("</summary><div>") && !line.Contains("</details>")))
+        private async Task HandleLine(ICollection<string> currentTeams, string line, LineDataHandler lineDataHandler)
+        {
+            if (line.Contains("<div class=\"bbCodeBlock-content\">") || (line.Contains("</summary><div>") && !line.Contains("</details>")))
             {
                 // Since 2026-11-24 a spoiler is <details><summary title="…">Title</summary><div>…</div></details>
                 lineDataHandler.BlockStarted = true;
-                lineDataHandler.BlockText = "";
                 var marker = line.Contains("</summary><div>") ? "</summary><div>" : "<div class=\"bbCodeBlock-content\">";
                 var blockStart = line.IndexOf(marker) + marker.Length;
                 var temp = line[blockStart..].Trim();
@@ -1190,52 +1139,47 @@ namespace SmogonTeamCrawler.Core.Collector
                     lineDataHandler.BlockTextBuilder = new StringBuilder();
                 lineDataHandler.BlockTextBuilder.Append(line).Append('\n');
             }
-            if (lineDataHandler.PostStarted)
+            if (line.Contains("pokepast.es/"))
             {
-                if (line.Contains("pokepast.es/"))
+                var pasteUrl = ExtractUrl(line, "pokepast.es/");
+                pasteUrl = "https://" + pasteUrl;
+                if (!pasteUrl.Contains("/img/"))
                 {
-                    var pasteUrl = ExtractUrl(line, "pokepast.es/");
-                    pasteUrl = "https://" + pasteUrl;
-                    if (!pasteUrl.Contains("/img/"))
+                    var pokePasteTeam = await GetTeamFromPokepasteURL(pasteUrl).ConfigureAwait(false);
+                    if (IsTeam(pokePasteTeam))
                     {
-                        var pokePasteTeam = await GetTeamFromPokepasteURL(pasteUrl).ConfigureAwait(false);
-                        if (IsTeam(pokePasteTeam))
-                        {
-                            currentTeams.Add(pokePasteTeam);
-                        }
+                        currentTeams.Add(pokePasteTeam);
                     }
                 }
-                if (line.Contains("pastebin.com/"))
+            }
+            if (line.Contains("pastebin.com/"))
+            {
+                var pasteUrl = ExtractUrl(line, "pastebin.com/");
+                var pasteString = await GetTeamFromBinner(pasteUrl, "pastebin.com").ConfigureAwait(false);
+                if (pasteString != null)
                 {
-                    var pasteUrl = ExtractUrl(line, "pastebin.com/");
-                    var pasteString = await GetTeamFromBinner(pasteUrl, "pastebin.com").ConfigureAwait(false);
-                    if (pasteString != null)
+                    currentTeams.Add(pasteString);
+                }
+            }
+            if (line.Contains("hastebin.com/"))
+            {
+                var pasteUrl = ExtractUrl(line, "hastebin.com/");
+                var pasteString = await GetTeamFromBinner(pasteUrl, "hastebin.com").ConfigureAwait(false);
+                if (pasteString != null)
+                {
+                    currentTeams.Add(pasteString);
+                }
+            }
+            if (line.Contains("psim.us/t/") || line.Contains("pokemonshowdown.com/"))
+            {
+                foreach (var (teamId, password) in ShowdownTeams.FindLinks(line))
+                {
+                    var showdownTeam = await GetShowdownTeamAsync(teamId, password).ConfigureAwait(false);
+                    if (IsTeam(showdownTeam))
                     {
-                        currentTeams.Add(pasteString);
+                        currentTeams.Add(showdownTeam);
                     }
                 }
-                if (line.Contains("hastebin.com/"))
-                {
-                    var pasteUrl = ExtractUrl(line, "hastebin.com/");
-                    var pasteString = await GetTeamFromBinner(pasteUrl, "hastebin.com").ConfigureAwait(false);
-                    if (pasteString != null)
-                    {
-                        currentTeams.Add(pasteString);
-                    }
-                }
-                if (line.Contains("psim.us/t/") || line.Contains("pokemonshowdown.com/"))
-                {
-                    foreach (var (teamId, password) in ShowdownTeams.FindLinks(line))
-                    {
-                        var showdownTeam = await GetShowdownTeamAsync(teamId, password).ConfigureAwait(false);
-                        if (IsTeam(showdownTeam))
-                        {
-                            currentTeams.Add(showdownTeam);
-                        }
-                    }
-                }
-                lineDataHandler.PostHtml.Append(line).Append('\n');
-                lineDataHandler.PostMayHaveSets |= PostTextTeams.MayHaveSets(line);
             }
             lineDataHandler.LastLine = line;
         }
