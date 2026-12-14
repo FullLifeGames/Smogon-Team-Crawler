@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SmogonTeamCrawler.Tests.Fakes
 {
@@ -33,7 +34,7 @@ namespace SmogonTeamCrawler.Tests.Fakes
         }
     }
 
-    /// <summary>A forum with threads that renders listing and thread pages the way Smogon does since 2026-11-24.</summary>
+    /// <summary>A forum with threads that renders listing and thread pages the way Smogon does since 2026-12-14.</summary>
     internal class FakeForum
     {
         /// <param name="nodeId">The node ID, for a URL without one (".../forums/gen1/").</param>
@@ -70,14 +71,14 @@ namespace SmogonTeamCrawler.Tests.Fakes
             {
                 var items = (page == 1 ? stickies : new List<FakeThread>())
                     .Concat(normal.Skip((page - 1) * ThreadsPerPage).Take(ThreadsPerPage));
-                http.Html(SmogonHtml.PageUrl(Url, page), SmogonHtml.Listing(path, page, pages, items, NodeId));
+                http.Html(SmogonHtml.PageUrl(Url, page), SmogonHtml.Minified(SmogonHtml.Listing(path, page, pages, items, NodeId)));
             }
 
             foreach (var thread in Threads)
             {
                 for (var page = 1; page <= thread.Pages.Count; page++)
                 {
-                    var html = SmogonHtml.ThreadPage(thread, page, PostTag);
+                    var html = SmogonHtml.Minified(SmogonHtml.ThreadPage(thread, page, PostTag));
                     http.Html(SmogonHtml.PageUrl(thread.Url, page), html);
                     foreach (var post in thread.Pages[page - 1])
                     {
@@ -166,7 +167,7 @@ namespace SmogonTeamCrawler.Tests.Fakes
                     + (olderThan != DateTime.MaxValue ? $"&amp;c[older_than]={query["c[older_than]"]}" : "")
                     + string.Concat(nodes.Select((node, index) => $"&amp;c[nodes][{index}]={node}")) + "&amp;o=date"
                 : null;
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(SmogonHtml.SearchResults(shown, next)) };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(SmogonHtml.Minified(SmogonHtml.SearchResults(shown, next))) };
         }
 
         private static DateTime? Timestamp(Dictionary<string, string> query, string key) =>
@@ -298,6 +299,16 @@ namespace SmogonTeamCrawler.Tests.Fakes
         {
             var shown = DisplayTime(date);
             return $"<time  class=\"{cssClass}u-dt\" dir=\"auto\" datetime=\"{date:yyyy-MM-ddTHH:mm:ss}Z\" data-timestamp=\"{Timestamp(date)}\" data-date=\"{shown.ToString("MMM d, yyyy", English)}\" data-time=\"{shown.ToString("h:mm tt", English)}\" data-short=\"1d\" title=\"{DisplayDate(shown)}\">{DisplayDate(shown)}</time>";
+        }
+
+        /// <summary>
+        /// A page as Smogon serves it since 2026-12-14: without the line breaks and indentation around tags. The line breaks in
+        /// the text of posts are still there.
+        /// </summary>
+        public static string Minified(string html)
+        {
+            html = Regex.Replace(html, "<[^>]*>", tag => Regex.Replace(tag.Value, "\\s+", " "));
+            return Regex.Replace(html, "(?<!<br />|</details>)\\s*\n\\s*(?=<)|\\s*\n\t+", "");
         }
 
         private static string PageNav(string path, int pages, int current = 1)

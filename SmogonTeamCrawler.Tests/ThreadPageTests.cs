@@ -47,11 +47,11 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public async Task Page_Of2026_12_13_GivesTheTeamsAsBefore_WithTheLikesOfThatDay()
+        public async Task Page_Of2026_12_14_GivesTheTeamsAsBefore_WithTheLikesOfThatDay()
         {
             var before = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage, "", DateTime.UtcNow);
 
-            var page = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage2026_12_13, "", DateTime.UtcNow);
+            var page = await Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, SavedPages.ThreadPage2026_12_14, "", DateTime.UtcNow);
 
             Assert.That(page.Teams.Take(20).Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString)),
                 Is.EqualTo(before.Teams.Select(team => (team.URL, team.PostedBy, team.PostDate, team.TeamString))));
@@ -63,19 +63,15 @@ namespace SmogonTeamCrawler.Tests
 
         [TestCase("author")]
         [TestCase("date")]
-        public void Page_Of2026_11_26_WithoutTheAuthorOrDateOfAPostWithTeams_FailsThePageCheck_AndStopsTheParser(string unreadable)
+        public void Page_Of2026_11_26_WithoutTheAuthorOrDateOfAPost_IsNotRead(string unreadable)
         {
-            // Post 1 (post-11186177) has six teams.
             var page = unreadable == "author"
                 ? new Regex("<h4 class=\"message-name\">.*?</h4>").Replace(SavedPages.ThreadPage, "", 1)
                 : new Regex(" timestamp=\"1793904534\"").Replace(SavedPages.ThreadPage, "", 1);
             Assert.That(page, Is.Not.EqualTo(SavedPages.ThreadPage));
 
-            Assert.That(() => SmogonPages.EnsureThreadPage(page, SavedPages.ThreadPageUrl + "page-29"),
-                Throws.TypeOf<UnexpectedPageException>().With.Message.Contains($"post 1 of 21 has no {unreadable}"));
-            // Without the check, the parser stops at the post itself.
             var stop = Assert.ThrowsAsync<UnexpectedPageException>(() => Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, page, "", DateTime.UtcNow));
-            Assert.That(stop!.Message, Does.Contain("post-11186177, a post with a team"));
+            Assert.That(stop!.Message, Does.Contain($"post 1 of 21 has no {unreadable}"));
         }
 
         /// <summary>Each paste answers with a team tagged with its ID ("Mon97119fb9ac5c7851x1 @ ...").</summary>

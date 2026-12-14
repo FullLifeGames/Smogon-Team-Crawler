@@ -34,21 +34,21 @@ namespace SmogonTeamCrawler.Tests
         [TestCase("id=\"js-post-")]
         [TestCase(" timestamp=\"")]
         [TestCase("<div class=\"bbWrapper\">")]
-        [TestCase("\n\t</article>")]
-        public void EnsureThreadPage_WantsWhatTheParserReadsFromEveryPost(string marker)
+        [TestCase("</article>")]
+        public void ReadPosts_WantsWhatTheParserReadsFromEveryPost(string marker)
         {
             const string url = "https://www.smogon.com/forums/threads/test.1/";
             var html = SmogonHtml.ThreadPage(new FakeForum("https://www.smogon.com/forums/forums/test.1/").AddThread(1)
                 .AddPage(new FakePost(11, new System.DateTime(2026, 11, 24, 12, 0, 0)), new FakePost(12, new System.DateTime(2026, 11, 24, 13, 0, 0))), 1);
-            SmogonPages.EnsureThreadPage(html, url);
+            SmogonPages.ReadPosts(html, url);
 
             html = html.Remove(html.LastIndexOf(marker), marker.Length);
 
-            Assert.That(() => SmogonPages.EnsureThreadPage(html, url), Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 2"));
+            Assert.That(() => SmogonPages.ReadPosts(html, url), Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 2"));
         }
 
         [Test]
-        public void EnsureThreadPage_TakesTheAuthorFromDataAuthor_AsUntil2026_11_25_ButNotFromTheLineThatOpensThePost()
+        public void ReadPosts_TakesTheAuthorFromDataAuthor_AsUntil2026_11_25()
         {
             const string url = "https://www.smogon.com/forums/threads/test.1/";
             var html = SmogonHtml.ThreadPage(new FakeForum("https://www.smogon.com/forums/forums/test.1/").AddThread(1)
@@ -56,24 +56,22 @@ namespace SmogonTeamCrawler.Tests
             html = Regex.Replace(html, "\t\t\t<h4 class=\"message-name\">.*</h4>\n", "");
             Assert.That(html, Does.Not.Contain("message-name"));
 
-            SmogonPages.EnsureThreadPage(html.Replace(SmogonHtml.PostTag + "\n", SmogonHtml.PostTag + "\n\t\tdata-author=\"Tester\"\n"), url);
+            var posts = SmogonPages.ReadPosts(html.Replace(SmogonHtml.PostTag + "\n", SmogonHtml.PostTag + "\n\t\tdata-author=\"Tester\"\n"), url);
 
-            // There the parser does not read it.
-            Assert.That(() => SmogonPages.EnsureThreadPage(html.Replace(SmogonHtml.PostTag + "\n", SmogonHtml.PostTag + " data-author=\"Tester\"\n"), url),
-                Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 1 of 1 has no author"));
+            Assert.That(posts.Single().Author, Is.EqualTo("Tester"));
         }
 
         [Test]
-        public void EnsureThreadPage_PassesThePageOf2026_11_26_ButNotWithoutTheAuthorLineOfAPost()
+        public void ReadPosts_PassesThePageOf2026_11_26_ButNotWithoutTheAuthorLineOfAPost()
         {
             var url = SavedPages.ThreadPageUrl + "page-29";
-            SmogonPages.EnsureThreadPage(SavedPages.ThreadPage, url);
+            SmogonPages.ReadPosts(SavedPages.ThreadPage, url);
 
-            // Post 2 has no team, so the parser would not stop at it. The line end stays: git checks the fixture out with \r\n on Windows.
+            // The line end stays: git checks the fixture out with \r\n on Windows.
             var author = Regex.Matches(SavedPages.ThreadPage, "<h4 class=\"message-name\">.*?</h4>")[1];
             var html = SavedPages.ThreadPage.Remove(author.Index, author.Length);
 
-            Assert.That(() => SmogonPages.EnsureThreadPage(html, url),
+            Assert.That(() => SmogonPages.ReadPosts(html, url),
                 Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 21 has no author"));
         }
 
@@ -101,10 +99,10 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [TestCase("2026-11-26")]
-        [TestCase("2026-12-13")]
+        [TestCase("2026-12-14")]
         public void GetLikes_IsTheNumberSmogonCounts(string loaded)
         {
-            var posts = (loaded == "2026-11-26" ? SavedPages.ThreadPage : SavedPages.ThreadPage2026_12_13).Split("<article class=\"message js-post")[1..];
+            var posts = (loaded == "2026-11-26" ? SavedPages.ThreadPage : SavedPages.ThreadPage2026_12_14).Split("<article class=\"message js-post")[1..];
 
             Assert.That(posts.Select(SmogonPages.GetLikes),
                 Is.EqualTo(posts.Select(post => (int?)int.Parse(Regex.Match(post, "itemprop=\"userInteractionCount\" content=\"(\\d+)\"").Groups[1].Value))));
@@ -114,15 +112,15 @@ namespace SmogonTeamCrawler.Tests
         [TestCase("author", "<h4 class=\"message-name\">.*?</h4>")]
         [TestCase("date", "<dynamic-time timestamp=\"\\d+\"")]
         [TestCase("readable likes", "</bdi>")]
-        public void EnsureThreadPage_PassesThePageOf2026_12_13_ButNotAPostThatCannotBeReadInFull(string missing, string marker)
+        public void ReadPosts_PassesThePageOf2026_12_14_ButNotAPostThatCannotBeReadInFull(string missing, string marker)
         {
             var url = SavedPages.ThreadPageUrl + "page-29";
-            SmogonPages.EnsureThreadPage(SavedPages.ThreadPage2026_12_13, url);
+            SmogonPages.ReadPosts(SavedPages.ThreadPage2026_12_14, url);
 
-            var post2 = SavedPages.ThreadPage2026_12_13.IndexOf("id=\"js-post-11186256\"");
-            var html = new Regex(marker).Replace(SavedPages.ThreadPage2026_12_13, "", 1, post2);
+            var post2 = SavedPages.ThreadPage2026_12_14.IndexOf("id=\"js-post-11186256\"");
+            var html = new Regex(marker).Replace(SavedPages.ThreadPage2026_12_14, "", 1, post2);
 
-            Assert.That(() => SmogonPages.EnsureThreadPage(html, url),
+            Assert.That(() => SmogonPages.ReadPosts(html, url),
                 Throws.TypeOf<UnexpectedPageException>().With.Message.Contains("post 2 of 24 has no " + missing));
         }
 

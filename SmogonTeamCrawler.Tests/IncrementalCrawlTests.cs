@@ -251,7 +251,6 @@ namespace SmogonTeamCrawler.Tests
                 : page.Replace($" timestamp=\"{SmogonHtml.Timestamp(b2.Date)}\"", "");
             Assert.That(page, Is.Not.EqualTo(SmogonHtml.ThreadPage(_b, 2)));
 
-            // The page check skips the thread before the parser would stop at the post (ThreadPageTests).
             var teams = await Crawl(afterPublish: () => _http.Html(_b.Url + "page-2", page));
 
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
@@ -289,7 +288,7 @@ namespace SmogonTeamCrawler.Tests
         {
             await Crawl();
 
-            var teams = await Crawl(afterPublish: () => _http.Html(ForumUrl, SavedPages.EmptyForumListing));
+            var teams = await Crawl(afterPublish: () => _http.Html(ForumUrl, SmogonHtml.Minified(SavedPages.EmptyForumListing)));
 
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
         }
@@ -350,8 +349,8 @@ namespace SmogonTeamCrawler.Tests
             await Crawl();
             _b.Pages[1].Add(new FakePost(23, Old.AddHours(6), "B3"));
 
-            // The parser would find no post ends and store page 2 without teams.
-            var teams = await Crawl(afterPublish: () => _http.Html(SmogonHtml.PageUrl(_b.Url, 2), SmogonHtml.ThreadPage(_b, 2).Replace("\n\t</article>", "\n</article>")));
+            // Posts without their end: stored, page 2 would lose its teams.
+            var teams = await Crawl(afterPublish: () => _http.Html(SmogonHtml.PageUrl(_b.Url, 2), SmogonHtml.ThreadPage(_b, 2).Replace("\n\t</article>", "")));
             Assert.That(Tags(teams), Is.EqualTo(new[] { "A1", "B1", "B2", "C1" }));
 
             teams = await Crawl();

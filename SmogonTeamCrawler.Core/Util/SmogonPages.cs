@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -34,6 +35,9 @@ namespace SmogonTeamCrawler.Core.Util
         }
     }
 
+    /// <summary>A post of a thread page. The text is its HTML from the bbWrapper on.</summary>
+    internal sealed record ThreadPost(long Id, string Author, DateTime Date, int Likes, string Text);
+
     internal static partial class SmogonPages
     {
         /// <summary>Page 1 is requested without suffix, since ".../page-1" answers with a redirect (one extra request).</summary>
@@ -65,64 +69,79 @@ namespace SmogonTeamCrawler.Core.Util
             }
         }
 
-        public static void EnsureThreadPage(string html, string url)
+        /// <summary>
+        /// The posts of a thread page. They are cut out by their &lt;article&gt; element, not by lines: since 2026-12-14
+        /// Smogon minifies its pages, and several posts can share a line. A page with a post that cannot be read in full throws:
+        /// stored, it would replace its teams (on 2026-11-26 ten pages lost the authors and dates of 133 teams).
+        /// </summary>
+        public static IReadOnlyList<ThreadPost> ReadPosts(string html, string url)
         {
             if (IsBotCheck(html))
             {
                 throw new SmogonAccessBlockedException(url);
             }
-            var posts = PostStartRegex().Matches(html);
-            if (posts.Count == 0)
+            var starts = PostStartRegex().Matches(html);
+            if (starts.Count == 0)
             {
                 throw new UnexpectedPageException(url, "the page contains no posts");
             }
-            // A page the team parser cannot read in full is skipped and its stored teams are kept, not stored half read. The
-            // parser reads a post from the line after its opening line on.
-            for (var i = 0; i < posts.Count; i++)
+            var posts = new List<ThreadPost>();
+            for (var i = 0; i < starts.Count; i++)
             {
-                var start = html.IndexOf('\n', posts[i].Index);
-                var next = i + 1 < posts.Count ? posts[i + 1].Index : html.Length;
-                var end = start < 0 || start > next ? -1 : html.IndexOf("\n\t</article>", start, next - start, StringComparison.Ordinal);
-                var post = end < 0 ? null : html[start..end];
-                var missing = post == null ? "its end (a line \"\\t</article>\")"
-                    : !HasAuthor(post) ? "author (data-author or a name in <h4 class=\"message-name\">)"
-                    : !PostIdRegex().IsMatch(post) ? "id=\"js-post-N\""
-                    : !HasDate(post) ? "date (the timestamp of the first time tag after its message-attribution--split header)"
-                    : !post.Contains("<div class=\"bbWrapper\">", StringComparison.Ordinal) ? "its text (bbWrapper)"
-                    : GetLikes(post) == null ? "readable likes (the names after \"Reactions:\")"
-                    : null;
-                if (missing != null)
+                var next = i + 1 < starts.Count ? starts[i + 1].Index : html.Length;
+                var article = GetArticle(html[starts[i].Index..next]) ?? throw Unreadable("closing </article>");
+                var author = GetAuthor(article) is { Length: > 0 } name ? name : throw Unreadable("author (data-author or a name in <h4 class=\"message-name\">)");
+                var id = PostIdRegex().Match(article) is { Success: true } postId ? long.Parse(postId.Groups[1].Value) : throw Unreadable("id=\"js-post-N\"");
+                var date = GetFirstTimestamp(PostHeaderRegex().Match(article).Value) ?? throw Unreadable("date (the timestamp of the first time tag in its message-attribution--split header)");
+                var text = article.IndexOf("<div class=\"bbWrapper\">", StringComparison.Ordinal) is >= 0 and var start ? article[start..] : throw Unreadable("text (bbWrapper)");
+                var likes = GetLikes(article) ?? throw Unreadable("readable likes (the names after \"Reactions:\")");
+                posts.Add(new ThreadPost(id, author, ToDisplayTime(date), likes, text));
+
+                UnexpectedPageException Unreadable(string missing) => new(url, $"post {i + 1} of {starts.Count} has no {missing}");
+            }
+            return posts;
+        }
+
+        [GeneratedRegex("<(/?)article\\b")]
+        private static partial Regex ArticleTagRegex();
+
+        /// <summary>The article element <paramref name="html"/> starts with, without its closing tag; null if it is not closed.</summary>
+        private static string? GetArticle(string html)
+        {
+            var depth = 0;
+            foreach (Match tag in ArticleTagRegex().Matches(html))
+            {
+                depth += tag.Groups[1].Length == 0 ? 1 : -1;
+                if (depth == 0)
                 {
-                    throw new UnexpectedPageException(url, $"post {i + 1} of {posts.Count} has no {missing}");
+                    return html[..tag.Index];
                 }
             }
+            return null;
         }
 
-        [GeneratedRegex("id=\"js-post-\\d+\"")]
+        // Until 2026-11-23 also data-content="post-N"
+        [GeneratedRegex("\\sid=\"js-post-(\\d+)\"")]
         private static partial Regex PostIdRegex();
 
-        [GeneratedRegex("data-author=\"[^\"]+\"")]
+        [GeneratedRegex("<header class=\"message-attribution message-attribution--split\">.*?</header>", RegexOptions.Singleline)]
+        private static partial Regex PostHeaderRegex();
+
+        [GeneratedRegex("\\sdata-author=\"([^\"]+)\"")]
         private static partial Regex DataAuthorRegex();
 
-        /// <summary>As TeamCollector reads the author: data-author="Name" until 2026-11-25, since then the message-name line.</summary>
-        private static bool HasAuthor(string post) => DataAuthorRegex().IsMatch(post) || GetMessageName(post) is { Length: > 0 };
+        /// <summary>A post's author: data-author="Name" until 2026-11-25, since then the message-name heading.</summary>
+        private static string? GetAuthor(string post) =>
+            DataAuthorRegex().Match(post) is { Success: true } author ? author.Groups[1].Value : GetMessageName(post);
 
-        /// <summary>As TeamCollector reads the date: the timestamp of the first time tag on the lines after the header.</summary>
-        private static bool HasDate(string post)
-        {
-            var header = post.IndexOf("<header class=\"message-attribution message-attribution--split\">", StringComparison.Ordinal);
-            var afterHeader = header < 0 ? -1 : post.IndexOf('\n', header);
-            return afterHeader >= 0 && GetFirstTimestamp(post[afterHeader..]) != null;
-        }
-
-        [GeneratedRegex("<h4 class=\"message-name\">(.*?)</h4>")]
+        [GeneratedRegex("<h4 class=\"message-name\">(.*?)</h4>", RegexOptions.Singleline)]
         private static partial Regex MessageNameRegex();
 
-        [GeneratedRegex("<.*?>")]
+        [GeneratedRegex("<[^>]*>")]
         private static partial Regex TagRegex();
 
         /// <summary>
-        /// The name in the first message-name line of <paramref name="text"/>, without tags; null if it has none. Since
+        /// The name in the first message-name heading of <paramref name="text"/>, without tags; null if it has none. Since
         /// 2026-11-26 the only place of a post's author: &lt;h4 class="message-name"&gt;…&lt;span itemprop="name"&gt;Name&lt;/span&gt;…&lt;/h4&gt;.
         /// </summary>
         public static string? GetMessageName(string text)
@@ -131,8 +150,8 @@ namespace SmogonTeamCrawler.Core.Util
             return name.Success ? TagRegex().Replace(name.Groups[1].Value, string.Empty).Trim() : null;
         }
 
-        // The names follow on the same line since 2026-12-13, before that on the next one.
-        [GeneratedRegex("<span class=\"u-srOnly\">Reactions:</span>\\s*(.+)")]
+        // The names follow in a link: on the same line since 2026-12-13, before that on the next one.
+        [GeneratedRegex("<span class=\"u-srOnly\">Reactions:</span>(.*?</a>)", RegexOptions.Singleline)]
         private static partial Regex ReactionsRegex();
 
         [GeneratedRegex("</bdi> and ([\\d,]+) other(?:s| person)</a>")]
@@ -170,14 +189,10 @@ namespace SmogonTeamCrawler.Core.Util
         public static DateTime ToDisplayTime(long timestamp) =>
             TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(timestamp - timestamp % 60), DisplayTimeZone).DateTime;
 
+        // "message js-post …" since Smogon's markup change of November 2026, before that "message message--post js-post …"
+        // (or message--article for the first post of article threads)
         [GeneratedRegex("<article class=\"message [^\"]*\\bjs-post\\b")]
         private static partial Regex PostStartRegex();
-
-        /// <summary>
-        /// Whether the line opens a post: "message js-post …" since Smogon's markup change of November 2026, before that
-        /// "message message--post js-post …" (or message--article for the first post of article threads).
-        /// </summary>
-        public static bool IsPostStart(string line) => line.Contains("<article class=\"message ") && PostStartRegex().IsMatch(line);
 
         [GeneratedRegex("class=\"pageNav-page[^\"]*\"[^>]*>\\s*<a[^>]*>\\s*(\\d+)\\s*</a>")]
         private static partial Regex PageNavPageRegex();

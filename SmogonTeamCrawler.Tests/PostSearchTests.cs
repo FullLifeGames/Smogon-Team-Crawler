@@ -108,10 +108,11 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(hits.Select(hit => hit.Page), Is.EqualTo(new[] { 49, 1, 1 }));
         }
 
-        [Test]
-        public void Parse_ReadsTheResultsOf2026_11_26()
+        [TestCase(false)]
+        [TestCase(true)] // as every page since 2026-12-14
+        public void Parse_ReadsTheResultsOf2026_11_26(bool minified)
         {
-            var hits = SearchResultParser.Parse(SavedPages.SearchResults, out var next);
+            var hits = SearchResultParser.Parse(minified ? SmogonHtml.Minified(SavedPages.SearchResults) : SavedPages.SearchResults, out var next);
 
             Assert.That(next, Is.Null);
             Assert.That(hits, Is.EqualTo(new[]
@@ -209,6 +210,7 @@ namespace SmogonTeamCrawler.Tests
             var result = await search.SearchAsync(new[] { CollectorOptions.PasteQuery, CollectorOptions.TypedTeamQuery }, new long[] { 726, 859 }, new DateTime(2026, 11, 24));
 
             Assert.That(SearchResultParser.IsNoResults(SavedPages.SearchNoResults), Is.True);
+            Assert.That(SearchResultParser.IsNoResults(SmogonHtml.Minified(SavedPages.SearchNoResults)), Is.True);
             Assert.That(SearchResultParser.IsNoResults(SavedPages.SearchResults), Is.False);
             Assert.That(result!.Hits.Select(hit => hit.PostId), Is.EquivalentTo(new long?[] { 11201487, 11201488 }));
         }
