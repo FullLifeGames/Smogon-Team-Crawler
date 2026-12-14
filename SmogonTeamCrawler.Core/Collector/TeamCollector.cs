@@ -1133,8 +1133,9 @@ namespace SmogonTeamCrawler.Core.Collector
                 // Since 2026-11-24 a spoiler is <details><summary title="…">Title</summary><div>…</div></details>
                 lineDataHandler.BlockStarted = true;
                 var marker = line.Contains("</summary><div>") ? "</summary><div>" : "<div class=\"bbCodeBlock-content\">";
-                var blockStart = line.IndexOf(marker) + marker.Length;
-                var temp = line[blockStart..].Trim();
+                // The last one of nested spoilers. A sprite above the first Pokémon is in the same line.
+                var blockStart = line.LastIndexOf(marker) + marker.Length;
+                var temp = SpriteRegex().Replace(line[blockStart..], "").Trim();
                 if (temp != "<br />" && temp != "")
                 {
                     if (lineDataHandler.BlockTextBuilder == null)
@@ -1182,6 +1183,9 @@ namespace SmogonTeamCrawler.Core.Collector
 
         [GeneratedRegex(@"(?:pokepast\.es|pastebin\.com|hastebin\.com)/[^ ""<]+")]
         private static partial Regex PasteLinkRegex();
+
+        [GeneratedRegex(@"<(span|mini-sprite) class='smilie\b[^>]*>.*?</\1>")]
+        private static partial Regex SpriteRegex();
 
         /// <summary>The team of a paste link (without "https://"), null if it has none.</summary>
         private async Task<string?> GetPastedTeamAsync(string link)

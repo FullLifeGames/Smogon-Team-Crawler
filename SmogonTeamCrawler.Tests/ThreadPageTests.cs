@@ -73,6 +73,19 @@ namespace SmogonTeamCrawler.Tests
             Assert.That(teams.Select(team => team.TrimStart()[..5]), Is.EqualTo(new[] { "Monaa", "Monbb", "Moncc" }));
         }
 
+        [Test]
+        public async Task SpoilerThatStartsWithASprite_GivesTheTeamWithoutIt()
+        {
+            // As in post 11191356
+            const string Sprite = "<span class='smilie smilie--sprite' style='background-image:url(\"/__assets/sprites/xy/mon.gif\");width:63px;height:82px'>:sv/mon:</span><br />\n";
+            const string Spoiler = "<details><summary title=\"Click to reveal or hide spoiler\">Title</summary><div>";
+
+            var teams = await ReadPost(Spoiler + Spoiler + Sprite + SmogonHtml.TeamText("A", "<br />") + "</div></details>\n"
+                + Spoiler + Sprite + SmogonHtml.TeamText("B", "<br />") + "</div></details></div></details>\n");
+
+            Assert.That(teams.Select(team => team.Split('\n')[0]), Is.EqualTo(new[] { "MonAx1 @ Leftovers", "MonBx1 @ Leftovers" }));
+        }
+
         private static async Task<List<string>> ReadPost(string text)
         {
             var thread = new FakeThread(1).AddPage(new FakePost(11, new DateTime(2026, 12, 14), Text: text));
