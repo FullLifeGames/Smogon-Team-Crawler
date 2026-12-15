@@ -64,17 +64,7 @@ namespace SmogonTeamCrawler.Core.Transformer
                 {
                     var tierDef = team.Definition;
                     var lines = team.TeamString.Replace("\t", "").Replace("\r", "").Split('\n');
-                    var skipTeam = false;
-                    foreach (var line in lines)
-                    {
-                        if (line.Length > 61)
-                        {
-                            skipTeam = true;
-                            break;
-                        }
-                    }
-                    if (skipTeam) continue;
-
+                    var hasComments = lines.Any(TeamComments.IsTooLong);
                     for (var i = 0; i < lines.Length; i++)
                     {
                         if (lines[i].StartsWith("-") && lines[i].Contains('/'))
@@ -87,6 +77,11 @@ namespace SmogonTeamCrawler.Core.Transformer
                             var bracketIndex = lines[i].IndexOf("]");
                             lines[i] = lines[i][..(bracketIndex + 1)];
                         }
+                    }
+                    if (hasComments)
+                    {
+                        lines = TeamComments.Remove(lines);
+                        if (lines == null) continue;
                     }
                     var betterTeamString = string.Join("\n", lines);
 
