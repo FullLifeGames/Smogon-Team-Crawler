@@ -58,6 +58,8 @@ namespace SmogonTeamCrawler.Tests
         [TestCase("gen9Anything Goes", "ag-sample-teams-dlc-2.3727176/", Gen9Set, "[gen9anythinggoes]")]
         [TestCase("gen9Almost Any Ability", "almost-any-ability.3710568/", Gen9Set, "[gen9almostanyability]")]
         [TestCase("gen9National Dex", "natdex-ou-teambuilding-competition-v2-cycle-24-victini.3755828/", Gen9Set, "[gen9nationaldex]")]
+        [TestCase("gen9National Dex", "svnd-sample-teams.3792180/", Gen8Set + "\nGreat Tusk @ Leftovers  \nAbility: Protosynthesis  \n", "[gen9nationaldex]")]
+        [TestCase("gen9ZU Archive", "sample-teams-d.3730216/", Gen8Set + "\nExit (Electrode-Hisui) @ Leftovers  \nAbility: Static  \n", "[gen9zu]")]
         [TestCase("gen8SS UU", "player-interview-1-vivalospride.3658600/", Gen8Set, "[gen8uu]")]
         [TestCase("gen8Gen 8 UU Archive", "secret-santa.3658527/", Gen8Set, "[gen8uu]")]
         [TestCase("gen8SS LC", "swsh-lc-team-bazaar.3660463/", Gen8Set, "[gen8lc]")]
@@ -85,6 +87,7 @@ namespace SmogonTeamCrawler.Tests
         // Teams of other generations in the team dump of a tournament, and text that is no team
         [TestCase("gen9NU Archive", "nupl-xiv-team-dump.3783957/", Gen8Set)]
         [TestCase("gen8SS NU", "nupl-x-team-set-dump.3704222/", Gen9Set)]
+        [TestCase("gen8SS NU", "nupl-x-team-set-dump.3704222/", Gen8Set + "\nKleavor @ Leftovers  \nAbility: Sharpness  \n")]
         [TestCase("gen8SS NU", "nupl-x-team-set-dump.3704222/", "Scyther @ Flying Gem  \nAbility: Technician  \n- Acrobatics  \n")]
         [TestCase("gen8SS NU", "nupl-x-team-set-dump.3704222/", "Steelix @ Steelixite  \nAbility: Sturdy  \n- Toxic  \n")]
         [TestCase("gen8SS NU", "nupl-x-team-set-dump.3704222/", "Cloak (Wormadam-Trash) (F) @ Leftovers  \nAbility: Overcoat  \n- Toxic  \n")]

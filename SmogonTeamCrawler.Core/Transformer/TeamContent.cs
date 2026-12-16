@@ -29,6 +29,25 @@ namespace SmogonTeamCrawler.Core.Transformer
             + "Furfrou|Hoopa|Pikipek|Trumbeak|Toucannon|Yungoos|Gumshoos|Crabrawler|Crabominable|Oricorio|Minior|Komala|"
             + "Bruxish";
 
+        /// <summary>The Pokémon no game before Scarlet and Violet has, those of Legends: Arceus included.</summary>
+        private const string NewInGen9 =
+              "Wyrdeer|Kleavor|Ursaluna|Basculegion|Sneasler|Overqwil|Enamorus|Sprigatito|Floragato|Meowscarada|"
+            + "Fuecoco|Crocalor|Skeledirge|Quaxly|Quaxwell|Quaquaval|Lechonk|Oinkologne|Tarountula|Spidops|Nymble|"
+            + "Lokix|Pawmi|Pawmo|Pawmot|Tandemaus|Maushold|Fidough|Dachsbun|Smoliv|Dolliv|Arboliva|Squawkabilly|"
+            + "Nacli|Naclstack|Garganacl|Charcadet|Armarouge|Ceruledge|Tadbulb|Bellibolt|Wattrel|Kilowattrel|"
+            + "Maschiff|Mabosstiff|Shroodle|Grafaiai|Bramblin|Brambleghast|Toedscool|Toedscruel|Klawf|Capsakid|"
+            + "Scovillain|Rellor|Rabsca|Flittle|Espathra|Tinkatink|Tinkatuff|Tinkaton|Wiglett|Wugtrio|Bombirdier|"
+            + "Finizen|Palafin|Varoom|Revavroom|Cyclizar|Orthworm|Glimmet|Glimmora|Greavard|Houndstone|Flamigo|"
+            + "Cetoddle|Cetitan|Veluza|Dondozo|Tatsugiri|Annihilape|Clodsire|Farigiraf|Dudunsparce|Kingambit|"
+            + "Great Tusk|Scream Tail|Brute Bonnet|Flutter Mane|Slither Wing|Sandy Shocks|Iron Treads|Iron Bundle|Iron Hands|"
+            + "Iron Jugulis|Iron Moth|Iron Thorns|Frigibax|Arctibax|Baxcalibur|Gimmighoul|Gholdengo|Wo-Chien|"
+            + "Chien-Pao|Ting-Lu|Chi-Yu|Roaring Moon|Iron Valiant|Koraidon|Miraidon|Walking Wake|Iron Leaves|Dipplin|"
+            + "Poltchageist|Sinistcha|Okidogi|Munkidori|Fezandipiti|Ogerpon|Archaludon|Hydrapple|Gouging Fire|"
+            + "Raging Bolt|Iron Boulder|Iron Crown|Terapagos|Pecharunt";
+
+        [GeneratedRegex("^Tera Type:|^(.*\\()?(" + NewInGen9 + @"|[\w'’]+-(Hisui|Paldea\S*))(-[\w-]+)?\)?( \([MF]\))? *(@|$)", RegexOptions.Multiline)]
+        private static partial Regex OnlyInGen9();
+
         [GeneratedRegex(@"^(.*\()?(" + MissingInGen8 + @")(-[\w-]+)?\)?( \([MF]\))? *(@|$)", RegexOptions.Multiline)]
         private static partial Regex PokemonMissingInGen8();
 
@@ -46,16 +65,17 @@ namespace SmogonTeamCrawler.Core.Transformer
         public static bool IsOfUbers(string teamText) => UbersPokemon().Matches(teamText.Replace("\r", "")).Skip(1).Any();
 
         /// <summary>
-        /// Whether a text is a team and can be of a generation. Pokémon have abilities since generation 3 and Tera Types in
-        /// generation 9. What later games lack tells old teams apart, except in National Dex, which has it all.
+        /// Whether a text is a team and can be of a generation. Pokémon have abilities since generation 3. Teams of generation 9
+        /// show it by a Tera Type or, where Terastallization is banned, by a Pokémon. What later games lack tells old teams apart,
+        /// except in National Dex, which has it all.
         /// </summary>
         public static bool FitsGeneration(string teamText, int generation, bool nationalDex)
         {
-            if (teamText.Contains("Ability:") != (generation > 2) || teamText.Contains("Tera Type:") != (generation == 9))
+            var text = teamText.Replace("\r", "");
+            if (text.Contains("Ability:") != (generation > 2) || OnlyInGen9().IsMatch(text) != (generation == 9))
             {
                 return false;
             }
-            var text = teamText.Replace("\r", "");
             return nationalDex || generation < 8
                 || (!GoneSinceGen8().IsMatch(text) && (generation > 8 || !PokemonMissingInGen8().IsMatch(text)));
         }
