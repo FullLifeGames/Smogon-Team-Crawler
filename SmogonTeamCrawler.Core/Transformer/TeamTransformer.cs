@@ -30,23 +30,6 @@ namespace SmogonTeamCrawler.Core.Transformer
             { "rby", "gen1" },
             { "stadium", "gen1" },
         };
-        private static readonly IDictionary<string, string> _mappingWithSpace = _mapping.Select((val) => new KeyValuePair<string, string>(val.Key + " ", val.Value))
-                                                                                        .ToDictionary(x => x.Key, x => x.Value);
-
-        private static readonly IEnumerable<string> _listOfTiers = new List<string>
-        {
-            "ou",
-            "uu",
-            "ru",
-            "nu",
-            "pu",
-            "zu",
-            "ubers",
-            "doubles"
-        };
-        private static readonly IEnumerable<string> _listOfTiersWithSpace = _listOfTiers.Select((val) => val + " ");
-        private static readonly IEnumerable<string> _listOfTiersWithDot = _listOfTiers.Select((val) => val + ".");
-        private static readonly IEnumerable<string> _listOfTiersWithAddition = _listOfTiersWithSpace.Concat(_listOfTiersWithDot);
 
         public IDictionary<string, string> Transform(IDictionary<string, ICollection<Team>> smogonTeams, IDictionary<string, ICollection<Team>> rmts)
         {
@@ -111,83 +94,15 @@ namespace SmogonTeamCrawler.Core.Transformer
             return tierOutputs;
         }
 
-        private static string? TranslateSmogonTeamsTier(string tier, string url, string? tag)
+        private static string? TranslateSmogonTeamsTier(string tier, Team team)
         {
-            var workingTier = tier.ToLower();
-            var toWorkWithGen = GetToWorkWithGen(workingTier);
-
             // The Champions forums ("Champions", "Champions Archive") are about the formats of Pokémon Champions.
-            if (workingTier.Contains("champions"))
+            if (tier.Contains("champions", StringComparison.OrdinalIgnoreCase))
             {
-                return Common.ChampionsGen + ChampionsTier(url);
-            }
-            if (workingTier.Contains("overused"))
-            {
-                return toWorkWithGen + "ou";
-            }
-            else if (workingTier.Contains("uber"))
-            {
-                return toWorkWithGen + "ubers";
-            }
-            else if (workingTier.Contains("underused"))
-            {
-                return toWorkWithGen + "uu";
-            }
-            else if (workingTier.Contains("rarelyused"))
-            {
-                return toWorkWithGen + "ru";
-            }
-            else if (workingTier.Contains("neverused"))
-            {
-                return toWorkWithGen + "nu";
-            }
-            else if (workingTier.Contains("pu"))
-            {
-                return toWorkWithGen + "pu";
-            }
-            else if (workingTier.Contains("little cup"))
-            {
-                return toWorkWithGen + "lc";
-            }
-            else if (workingTier.Contains("doubles ou"))
-            {
-                return toWorkWithGen + "doublesou";
-            }
-            else if (workingTier.Contains("monotype"))
-            {
-                return toWorkWithGen + "monotype";
-            }
-            else if (workingTier.Contains("battle stadium"))
-            {
-                return toWorkWithGen + "battlestadiumsingles";
-            }
-            else if (workingTier.Contains("aaarchive"))
-            {
-                return toWorkWithGen + "almostanyability";
+                return Common.ChampionsGen + ChampionsTier(team.URL);
             }
 
-            var trimUrl = url.Replace("-", " ").ToLower();
-            foreach (var key in _mappingWithSpace.Keys)
-            {
-                if (trimUrl.Contains(key))
-                {
-                    foreach (var tierKey in _listOfTiersWithAddition)
-                    {
-                        if (trimUrl.Contains(tierKey))
-                        {
-                            return _mappingWithSpace[key] + tierKey.Replace(" ", "").Replace(".", "");
-                        }
-                    }
-                    return _mappingWithSpace[key] + "ou";
-                }
-            }
-
-            if (tag?.Contains("Gen ") == true)
-            {
-                return tag.ToLower().Replace(" ", "");
-            }
-
-            return null;
+            return ForumTier.Find(tier, team);
         }
 
         [GeneratedRegex(@"/threads/[^/]*?\b(ou|uu|doubles)\b")]
@@ -261,8 +176,7 @@ namespace SmogonTeamCrawler.Core.Transformer
                 var tierDef = tier.Key;
                 foreach (var team in tier.Value)
                 {
-                    var showdownTier = TranslateSmogonTeamsTier(tierDef, team.URL, team.TeamTag)
-                        ?? ForumTier.Find(tierDef, team.URL, team.TeamString);
+                    var showdownTier = TranslateSmogonTeamsTier(tierDef, team);
                     if (showdownTier == null)
                     {
                         showdownTier = "";

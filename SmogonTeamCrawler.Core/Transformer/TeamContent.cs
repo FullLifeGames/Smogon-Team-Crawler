@@ -64,20 +64,24 @@ namespace SmogonTeamCrawler.Core.Transformer
         /// <summary>Whether a team is one of Ubers or the like, which tournaments of a lower tier can play as well.</summary>
         public static bool IsOfUbers(string teamText) => UbersPokemon().Matches(teamText.Replace("\r", "")).Skip(1).Any();
 
+        [GeneratedRegex("^(Ability|Trait):", RegexOptions.Multiline)]
+        private static partial Regex Abilities();
+
         /// <summary>
-        /// Whether a text is a team and can be of a generation. Pokémon have abilities since generation 3. Teams of generation 9
-        /// show it by a Tera Type or, where Terastallization is banned, by a Pokémon. What later games lack tells old teams apart,
-        /// except in National Dex, which has it all.
+        /// Whether a text is a team and can be of a generation ("gen8", "gen8bdsp"). Pokémon have abilities since generation 3.
+        /// Teams of generation 9 show it by a Tera Type or, where Terastallization is banned, by a Pokémon. What later games
+        /// lack tells old teams apart, except in National Dex, which has it all.
         /// </summary>
-        public static bool FitsGeneration(string teamText, int generation, bool nationalDex)
+        public static bool FitsGeneration(string teamText, string generation, bool nationalDex)
         {
+            var number = generation[3] - '0';
             var text = teamText.Replace("\r", "");
-            if (text.Contains("Ability:") != (generation > 2) || OnlyInGen9().IsMatch(text) != (generation == 9))
+            if (OnlyInGen9().IsMatch(text) != (number == 9) || (number > 2 && generation != "gen7letsgo" && !Abilities().IsMatch(text)))
             {
                 return false;
             }
-            return nationalDex || generation < 8
-                || (!GoneSinceGen8().IsMatch(text) && (generation > 8 || !PokemonMissingInGen8().IsMatch(text)));
+            return nationalDex || number < 8 || generation == "gen8bdsp"
+                || (!GoneSinceGen8().IsMatch(text) && (number > 8 || !PokemonMissingInGen8().IsMatch(text)));
         }
     }
 }
