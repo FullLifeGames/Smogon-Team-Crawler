@@ -261,7 +261,8 @@ namespace SmogonTeamCrawler.Core.Transformer
                 var tierDef = tier.Key;
                 foreach (var team in tier.Value)
                 {
-                    var showdownTier = TranslateSmogonTeamsTier(tierDef, team.URL, team.TeamTag);
+                    var showdownTier = TranslateSmogonTeamsTier(tierDef, team.URL, team.TeamTag)
+                        ?? ForumTier.Find(tierDef, team.URL, team.TeamString);
                     if (showdownTier == null)
                     {
                         showdownTier = "";
