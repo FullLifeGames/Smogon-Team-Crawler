@@ -56,6 +56,7 @@ namespace SmogonTeamCrawler.Tests
         public void Stop()
         {
             _client.Dispose();
+            _browser.Dispose();
             _listener.Close();
         }
 
@@ -258,7 +259,7 @@ namespace SmogonTeamCrawler.Tests
         [Test]
         public async Task NotFound_KeepsStatusCode()
         {
-            var e = Assert.ThrowsAsync<HttpRequestException>(() => _client.GetStringAsync(_baseUrl + "missing"));
+            var e = await Assert.ThrowsAsync<HttpRequestException>(() => _client.GetStringAsync(_baseUrl + "missing"));
             Assert.That(e!.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             await Task.CompletedTask;
         }
@@ -287,13 +288,13 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void RedirectsWithoutEnd_EndAfterAFew_AndAreNotRetried()
+        public async Task RedirectsWithoutEnd_EndAfterAFew_AndAreNotRetried()
         {
             // As Smogon's search since 2026-12-13: each redirect starts a new search
             var polite = new PoliteHttpMessageHandler(new PoliteHttpOptions { MinDelay = TimeSpan.Zero }, _browser);
             var client = new HttpClient(polite, disposeHandler: false);
 
-            var error = Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync(_baseUrl + "redirects/-1"));
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync(_baseUrl + "redirects/-1"));
 
             Assert.That(error!.StatusCode, Is.EqualTo(HttpStatusCode.SeeOther));
             Assert.That(error.Message, Does.Contain("redirected more than 5 times"));
@@ -341,9 +342,9 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void ConnectionError_IsHttpRequestException()
+        public async Task ConnectionError_IsHttpRequestException()
         {
-            Assert.ThrowsAsync<HttpRequestException>(() => _client.GetAsync($"http://localhost:{FreePort()}/"));
+            await Assert.ThrowsAsync<HttpRequestException>(() => _client.GetAsync($"http://localhost:{FreePort()}/"));
         }
 
         [Test]

@@ -61,6 +61,7 @@ namespace SmogonTeamCrawler.Tests
             async Task<int> Run()
             {
                 http.Requests.Clear();
+                SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
                 using var cache = new SqliteCache(new SqliteCacheOptions { MemoryOnly = false, CachePath = cachePath });
                 var collector = new TeamCollector(cache, new CollectorOptions { HttpClient = new HttpClient(http), UseSearch = false });
                 var collected = await collector.Collect(forums, false);

@@ -110,14 +110,14 @@ namespace SmogonTeamCrawler.Tests
 
         [TestCase("author")]
         [TestCase("date")]
-        public void Page_Of2026_11_26_WithoutTheAuthorOrDateOfAPost_IsNotRead(string unreadable)
+        public async Task Page_Of2026_11_26_WithoutTheAuthorOrDateOfAPost_IsNotRead(string unreadable)
         {
             var page = unreadable == "author"
                 ? new Regex("<h4 class=\"message-name\">.*?</h4>").Replace(SavedPages.ThreadPage, "", 1)
                 : new Regex(" timestamp=\"1793904534\"").Replace(SavedPages.ThreadPage, "", 1);
             Assert.That(page, Is.Not.EqualTo(SavedPages.ThreadPage));
 
-            var stop = Assert.ThrowsAsync<UnexpectedPageException>(() => Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, page, "", DateTime.UtcNow));
+            var stop = await Assert.ThrowsAsync<UnexpectedPageException>(() => Collector().AnalyzePageAsync(SavedPages.ThreadPageUrl, 29, page, "", DateTime.UtcNow));
             Assert.That(stop!.Message, Does.Contain($"post 1 of 21 has no {unreadable}"));
         }
 

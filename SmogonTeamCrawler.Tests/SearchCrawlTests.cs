@@ -37,6 +37,9 @@ namespace SmogonTeamCrawler.Tests
         private FakeThread _c = null!;
         private DateTime _recent;
 
+        [TearDown]
+        public void TearDown() => _http.Dispose();
+
         [SetUp]
         public void SetUp()
         {
@@ -172,11 +175,11 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void FirstRun_SearchAnsweredWithAnError_StopsTheCrawl()
+        public async Task FirstRun_SearchAnsweredWithAnError_StopsTheCrawl()
         {
             _search.Unavailable = "<!DOCTYPE html><html data-template=\"error\"><body><div class=\"blockMessage\">The search could not be completed because the search keywords were too short, too long, or too common.</div></body></html>";
 
-            Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl());
+            await Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl());
 
             // The forum is not walked instead.
             Assert.That(SearchRequests(), Has.Count.EqualTo(1));

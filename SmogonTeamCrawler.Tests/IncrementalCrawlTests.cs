@@ -31,6 +31,9 @@ namespace SmogonTeamCrawler.Tests
         private FakeThread _c = null!;
         private FakeThread _d = null!;
 
+        [TearDown]
+        public void TearDown() => _http.Dispose();
+
         [SetUp]
         public void SetUp()
         {
@@ -229,7 +232,7 @@ namespace SmogonTeamCrawler.Tests
             await Crawl();
             _b.AddPage(new FakePost(23, Old.AddDays(10), "B3"));
 
-            Assert.ThrowsAsync<SmogonAccessBlockedException>(() =>
+            await Assert.ThrowsAsync<SmogonAccessBlockedException>(() =>
                 Crawl(afterPublish: () => _http.Html(_b.Url + "page-2", SmogonHtml.BotCheck)));
 
             // The interrupted thread still counts as changed and is read again in full once access works.
@@ -262,16 +265,16 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void BotCheck_OnTheListing_StopsTheCrawl()
+        public async Task BotCheck_OnTheListing_StopsTheCrawl()
         {
-            Assert.ThrowsAsync<SmogonAccessBlockedException>(() =>
+            await Assert.ThrowsAsync<SmogonAccessBlockedException>(() =>
                 Crawl(afterPublish: () => _http.Html(ForumUrl, SmogonHtml.BotCheck)));
         }
 
         [Test]
-        public void UnexpectedListingMarkup_StopsTheCrawl()
+        public async Task UnexpectedListingMarkup_StopsTheCrawl()
         {
-            Assert.ThrowsAsync<UnexpectedPageException>(() =>
+            await Assert.ThrowsAsync<UnexpectedPageException>(() =>
                 Crawl(afterPublish: () => _http.Html(ForumUrl, "<html><body>Maintenance</body></html>")));
         }
 
@@ -295,9 +298,9 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void EmptyListing_AfterTheFirstPage_StopsTheCrawl()
+        public async Task EmptyListing_AfterTheFirstPage_StopsTheCrawl()
         {
-            Assert.ThrowsAsync<UnexpectedPageException>(() =>
+            await Assert.ThrowsAsync<UnexpectedPageException>(() =>
                 Crawl(afterPublish: () => _http.Html(ForumUrl + "page-2", SavedPages.EmptyForumListing)));
         }
 
@@ -308,7 +311,7 @@ namespace SmogonTeamCrawler.Tests
             // The listing of 2026-11-26 with a date the parser cannot read, as for the parser before it
             var unreadable = SavedPages.ForumListing.Replace("<dynamic-time timestamp=", "<dynamic-time ts=");
 
-            var stop = Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl(afterPublish: () => _http.Html(ForumUrl, unreadable)));
+            var stop = await Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl(afterPublish: () => _http.Html(ForumUrl, unreadable)));
 
             Assert.That(stop!.Url, Is.EqualTo(ForumUrl));
             var teams = await Crawl();
@@ -359,14 +362,14 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void ManyUnexpectedThreadPagesInARow_StopTheCrawl()
+        public async Task ManyUnexpectedThreadPagesInARow_StopTheCrawl()
         {
             for (var id = 100; id < 105; id++)
             {
                 _forum.AddThread(id).AddPage(new FakePost(id * 10, Old.AddDays(1)));
             }
 
-            Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl(afterPublish: () =>
+            await Assert.ThrowsAsync<UnexpectedPageException>(() => Crawl(afterPublish: () =>
             {
                 for (var id = 100; id < 105; id++)
                 {
@@ -403,14 +406,14 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void ManyThreadPagesThatCannotBeLoadedInARow_StopTheCrawl()
+        public async Task ManyThreadPagesThatCannotBeLoadedInARow_StopTheCrawl()
         {
             for (var id = 100; id < 105; id++)
             {
                 _forum.AddThread(id).AddPage(new FakePost(id * 10, Old.AddDays(1)));
             }
 
-            Assert.ThrowsAsync<HttpRequestException>(() => Crawl(afterPublish: () =>
+            await Assert.ThrowsAsync<HttpRequestException>(() => Crawl(afterPublish: () =>
             {
                 for (var id = 100; id < 105; id++)
                 {
