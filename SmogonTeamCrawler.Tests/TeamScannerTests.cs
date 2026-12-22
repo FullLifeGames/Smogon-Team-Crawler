@@ -166,19 +166,19 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void Scan_WithASectionWithoutSubForums_StopsTheCrawl()
+        public async Task Scan_WithASectionWithoutSubForums_StopsTheCrawl()
         {
             // Sub-forum links that are no longer recognized: the run would write team files without their teams.
             var index = Index.Replace("class=\"subNodeLink ", "class=\"childLink ");
 
-            var error = Assert.ThrowsAsync<UnexpectedPageException>(() => Scan(index, Archive, Gen8Page));
+            var error = await Assert.ThrowsAsync<UnexpectedPageException>(() => Scan(index, Archive, Gen8Page));
             Assert.That(error!.Message, Does.Contain("'Smogon Metagames' lists no sub-forums"));
         }
 
         [Test]
-        public void Scan_WithABotCheck_StopsTheCrawl()
+        public async Task Scan_WithABotCheck_StopsTheCrawl()
         {
-            Assert.ThrowsAsync<SmogonAccessBlockedException>(() => Scan(SmogonHtml.BotCheck, Archive));
+            await Assert.ThrowsAsync<SmogonAccessBlockedException>(() => Scan(SmogonHtml.BotCheck, Archive));
         }
 
         private static System.Collections.Generic.KeyValuePair<string, string> Pair(string key, string path) =>

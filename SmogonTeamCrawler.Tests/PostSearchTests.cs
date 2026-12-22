@@ -185,11 +185,11 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void Search_AnsweredWithAnErrorPage_StopsTheCrawl()
+        public async Task Search_AnsweredWithAnErrorPage_StopsTheCrawl()
         {
             var search = new PostSearch(_ => Task.FromResult("<html data-template=\"error\"><div class=\"blockMessage\">The search could not be completed because the search keywords were too short, too long, or too common.</div></html>"));
 
-            var stop = Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { CollectorOptions.TypedTeamQuery }, new long[] { 726 }, null));
+            var stop = await Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { CollectorOptions.TypedTeamQuery }, new long[] { 726 }, null));
 
             Assert.That(stop!.Message, Does.Contain("too short, too long, or too common"));
         }
@@ -216,34 +216,34 @@ namespace SmogonTeamCrawler.Tests
         }
 
         [Test]
-        public void Search_StopsAtAPageWithoutResults_ThatSaysSomethingElse()
+        public async Task Search_StopsAtAPageWithoutResults_ThatSaysSomethingElse()
         {
             var other = SavedPages.SearchNoResults.Replace("No results found.", "Something went wrong. Please try again later.");
             Assert.That(other, Is.Not.EqualTo(SavedPages.SearchNoResults));
             var search = new PostSearch(_ => Task.FromResult(other));
 
-            Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 859 }, null));
+            await Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 859 }, null));
         }
 
         [Test]
-        public void Search_StopsAtResultsItCannotRead()
+        public async Task Search_StopsAtResultsItCannotRead()
         {
             // The page of 2026-11-26 with a date the parser cannot read, as for the parser before it
             var unreadable = SavedPages.SearchResults.Replace("<dynamic-time timestamp=", "<dynamic-time ts=");
             var search = new PostSearch(_ => Task.FromResult(unreadable));
 
-            var stop = Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 726 }, null));
+            var stop = await Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 726 }, null));
 
             Assert.That(stop!.Url, Does.StartWith("https://www.smogon.com/forums/search/search?keywords=pokepast.es"));
         }
 
         [Test]
-        public void Search_StopsAtAResultsPageWithoutResultsOrNoResultsMessage()
+        public async Task Search_StopsAtAResultsPageWithoutResultsOrNoResultsMessage()
         {
             var empty = Regex.Replace(SavedPages.SearchResults, "<ol class=\"block-body\">.*?</ol>", "", RegexOptions.Singleline);
             var search = new PostSearch(_ => Task.FromResult(empty));
 
-            Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 726 }, null));
+            await Assert.ThrowsAsync<UnexpectedPageException>(() => search.SearchAsync(new[] { "pokepast.es" }, new long[] { 726 }, null));
         }
 
         [Test]
