@@ -75,6 +75,8 @@ try
     var folderPath = "Teams/";
     Directory.CreateDirectory(folderPath);
 
+    // NeoSmart.Caching.Sqlite leaves the choice of the SQLite library to the program.
+    SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
     var cache = new SqliteCache(new SqliteCacheOptions { MemoryOnly = false, CachePath = CachePath });
     collectorOptions.CacheKeys = ReadCacheKeys();
     var teamCrawler = new SmogonTeamCrawler.Core.Crawler.SmogonTeamCrawler(cache, collectorOptions);
